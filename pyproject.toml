@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opengeotoolkit"
-version = "0.2.0"
-description = "Offline route shape comparison and research file integrity utilities"
+version = "0.3.0"
+description = "Offline GPX and GeoJSON route coverage, planar shape comparison and file verification"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
+
+[project.urls]
+Source = "https://github.com/topdstearns/OpenGeoToolkit"
+Issues = "https://github.com/topdstearns/OpenGeoToolkit/issues"
 
 [project.scripts]
 opengeotoolkit = "opengeotoolkit.__main__:main"

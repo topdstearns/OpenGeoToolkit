@@ -19,6 +19,11 @@ def main():
     route.add_argument("--samples", type=int, default=32)
     route.add_argument("--allow-reverse", action="store_true")
     route.add_argument("--receipt", action="store_true", help="include input hashes and settings")
+    coverage = sub.add_parser("coverage", help="measure shared ground between regional GPX or GeoJSON routes")
+    coverage.add_argument("first", type=Path)
+    coverage.add_argument("second", type=Path)
+    coverage.add_argument("--radius-m", type=float, default=25.0, help="distance in metres (default: 25)")
+    coverage.add_argument("--min-fraction", type=float, default=0.9, help="minimum in each direction (default: 0.9)")
     check_result = sub.add_parser("replay", help="recompute a saved comparison from the original files")
     check_result.add_argument("receipt", type=Path)
     check_result.add_argument("first", type=Path)
@@ -42,6 +47,9 @@ def main():
             receipt = analyze(args.first.read_bytes(), args.second.read_bytes(),
                               args.samples, args.allow_reverse)["receipt"]
             result = receipt if args.receipt else receipt["result"]
+        elif args.cmd == "coverage":
+            from .coverage import compare_files
+            result = compare_files(args.first, args.second, radius_m=args.radius_m, min_fraction=args.min_fraction)
         elif args.cmd == "replay":
             result = replay(read(args.receipt), args.first.read_bytes(), args.second.read_bytes())
         elif args.cmd == "manifest":

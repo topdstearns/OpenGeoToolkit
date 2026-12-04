@@ -57,3 +57,5 @@ jobs:
         run: |
           python -m benchmarks.gpx.generate --load-dir "$RUNNER_TEMP/gpx-workload"
           python -m benchmarks.gpx.reference --load-dir "$RUNNER_TEMP/gpx-workload"
+      - name: Verify continuous coverage, gap positions, and the local projection
+        run: python -m benchmarks.gpx.check_coverage

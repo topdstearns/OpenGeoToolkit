@@ -1,6 +1,6 @@
 # OpenGeoToolkit
 
-OpenGeoToolkit compares the shapes of two planar routes and lets another person replay the result from the original files. It runs offline using the Python standard library. The dashboard includes synthetic examples.
+OpenGeoToolkit measures how much of two GPX or GeoJSON routes follows the same ground. It reports the distances along each route where they diverge. It also compares planar shapes and lets another person replay that comparison from the original files. All processing runs locally using the Python standard library.
 
 On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
 
@@ -8,7 +8,7 @@ Developing a GPX duplicate detector? Ten synthetic files cover re-exports, rever
 
 ## Quick start
 
-With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.2.0) and run the same command from any directory.
+With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.3.0) and run the same command from any directory.
 
 ```sh
 python -m opengeotoolkit dashboard
@@ -17,6 +17,20 @@ python -m opengeotoolkit dashboard
 The dashboard opens on this computer and starts with two synthetic routes. In **Original**, they occupy different places. Switch to **Aligned** to see how closely their shapes agree after removing the starting offset and scaling each by its length. Try **Return journey** and switch reversal off to see the effect of travel direction. Drag in your own UTF-8 JSON files to run the same comparison. Press Ctrl+C in the terminal to stop the dashboard.
 
 ![The local dashboard showing two offset synthetic routes, their shape cost, and the file controls](docs/dashboard.png)
+
+### Find a gap between two recordings
+
+From the checkout, compare a continuous 1 km GPX track with a GeoJSON export of the same journey that stops recording for 400 m.
+
+```sh
+python -m opengeotoolkit coverage fixtures/gpx-duplicates/routes/straight-1km.gpx examples/recording-gap.geojson
+```
+
+The entire split recording falls within 25 m of the continuous track. In the reverse direction only 65% is covered. The report places the uncovered stretch between metres 325 and 675 of part 1. Joining the two pieces of the split recording would hide the gap.
+
+Use `--radius-m` to set the distance and `--min-fraction` to set the minimum coverage required in **each** direction. Defaults are 25 m and 0.90. The command prints JSON and returns exit code `0` when both directions pass, `1` when either misses the threshold, or `2` for invalid input. Reports contain lengths, fractions and offsets within numbered parts. They omit coordinates, timestamps, file paths and track names.
+
+Python applications can call `opengeotoolkit.coverage.compare_files(a, b)`. For data already projected into a shared metre coordinate system, `planar_coverage(parts_a, parts_b)` accepts a sequence of polylines for each input. Both functions return the same report.
 
 ### Replay a result
 
@@ -46,15 +60,18 @@ python -m opengeotoolkit verify . manifest.json
 
 ## Methods and limits
 
-Supply an array such as `[[0,0],[3,0],[3,2]]` for each route. Coordinates must be finite planar `[x,y]` points in the same projected coordinate system and units. Project raw latitude/longitude before importing. The toolkit resamples by arc length, subtracts the starting point, divides by route length, and computes dynamic time warping using Euclidean cost divided by the combined sample count. Lower costs indicate closer shape alignment. Rotation affects the score. Reversal is optional, and forward wins a tie. Widely separated routes can have a cost near zero. The score cannot establish physical proximity, route identity, or statistical significance.
+`coverage` reads GPX 1.0/1.1 tracks and routes, and GeoJSON LineString or MultiLineString geometries, including collections of line features. Each track segment, route or GeoJSON line keeps its own part number. Elevation is ignored. Geographic inputs use WGS84 longitude and latitude. Vertices must lie within two angular degrees of the common local origin. The projection converts ellipsoid-surface positions to local east/north coordinates and joins consecutive projected vertices with straight segments. Distances along sparse or long routes depend on that model. [GPX format](https://www.topografix.com/GPX/1/1/) · [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946) · [Topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
+
+Coverage is measured continuously along the projected lines. A sweep finds nearby segment pairs. For each pair, the algorithm clips one segment against the other's rectangle and circular end caps, then combines overlapping intervals. This weights distance travelled, preserves repeated traversals, and gives gap boundaries between recorded vertices. Tests compare the clipping and gap positions with GEOS and the geographic projection with PROJ. [Independent verification](benchmarks/gpx/check_coverage.py)
+
+For `compare` and the dashboard, supply an array such as `[[0,0],[3,0],[3,2]]` for each route. Coordinates must be finite planar `[x,y]` points in the same projected coordinate system and units. Project raw latitude/longitude before importing. The toolkit resamples by arc length, subtracts the starting point, divides by route length, and computes dynamic time warping using Euclidean cost divided by the combined sample count. Lower costs indicate closer shape alignment. Rotation affects the score. Reversal is optional, and forward wins a tie. Widely separated routes can have a cost near zero. The score cannot establish physical proximity, route identity, or statistical significance.
 
 The manifest module hashes explicitly selected files, refuses unsafe paths and symbolic links, and reports changed or missing files. SHA-256 establishes content consistency, not source authenticity or licensing. Use trusted local directories; this is not a sandbox for hostile concurrent filesystem changes.
 
 ## Roadmap
 
 - Extend the river benchmark to independently collected routes and segmented reaches.
-- Add explicit CRS metadata and optional geographic coordinate support.
-- Add GeoJSON import with explicit coordinate-system handling.
+- Extend geographic coverage to longer journeys with a documented projection error budget.
 - Gather feedback from actual users before claiming adoption or compatibility.
 
 ## Contribution and license
