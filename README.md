@@ -1,6 +1,8 @@
 # OpenGeoToolkit
 
-OpenGeoToolkit compares the shapes of two planar routes and lets another person replay the result from the original files. It runs offline using the Python standard library. All included routes are synthetic.
+OpenGeoToolkit compares the shapes of two planar routes and lets another person replay the result from the original files. It runs offline using the Python standard library. The dashboard includes synthetic examples.
+
+On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
 
 ## Quick start
 
@@ -48,11 +50,11 @@ The manifest module hashes explicitly selected files, refuses unsafe paths and s
 
 ## Roadmap
 
-- Validate against independently selected route controls and compare with existing GIS libraries.
+- Extend the river benchmark to independently collected routes and segmented reaches.
 - Add explicit CRS metadata and optional geographic coordinate support.
 - Add GeoJSON import with explicit coordinate-system handling.
 - Gather feedback from actual users before claiming adoption or compatibility.
 
 ## Contribution and license
 
-If you use OpenGeoToolkit in a real workflow, [share a use case](https://github.com/topdstearns/OpenGeoToolkit/issues/new?template=use-case.yml). A public script or a small synthetic example can help reproduce what you observed. The [contribution guide](CONTRIBUTING.md) covers bug reports and changes. The code and synthetic examples are available under the [MIT license](LICENSE).
+If you use OpenGeoToolkit in a real workflow, [share a use case](https://github.com/topdstearns/OpenGeoToolkit/issues/new?template=use-case.yml). A public script or a small synthetic example can help reproduce what you observed. The [contribution guide](CONTRIBUTING.md) covers bug reports and changes. The code and synthetic examples use the MIT license. The benchmark includes public-domain river linework from Natural Earth. [MIT license](LICENSE) · [Natural Earth data terms](https://www.naturalearthdata.com/about/terms-of-use/)
