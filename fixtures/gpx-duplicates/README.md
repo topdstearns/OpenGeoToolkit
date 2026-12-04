@@ -45,3 +45,22 @@ python -m pip install --only-binary=:all: Fiona==1.10.1
 npm install --prefix ./build/route-exporters --ignore-scripts --no-audit --no-fund @tmcw/togeojson@7.1.4 @xmldom/xmldom@0.9.12
 python -m benchmarks.gpx.check_exports ./build/route-exporters
 ```
+
+## Checking a reported track simplification failure
+
+A gpxpy user reported that simplifying a 4.34 km out-and-back track with a 10 m tolerance leaves a 111 m line. We ran the released gpxpy 1.6.2 simplifier on the three public example points, wrote the result as GPX, and measured both files with OpenGeoToolkit. The short output is entirely on the original track. Checking the opposite direction reveals the lost excursion. [Original issue and reproduction](https://github.com/tkrajina/gpxpy/issues/327)
+
+| Input and operation | Original length | Output length | Original within 10 m of output | Output within 10 m of original |
+| --- | ---: | ---: | ---: | ---: |
+| Reported turnaround, simplified at 10 m | 4,341.46 m | 111.32 m | 3.02% | 100% |
+| Straight track, simplified at 10 m | 2,226.39 m | 2,226.39 m | 100% | 100% |
+| Three passes over a line, manually reduced to one | 6,679.17 m | 2,226.39 m | 100% | 100% |
+
+The third row shows a limit of ground coverage. When the same ground is traversed fewer times, both fractions can still reach 100%. The two length fields expose the difference.
+
+```sh
+python -m pip install --only-binary=:all: gpxpy==1.6.2
+python -m benchmarks.gpx.check_simplification --check
+```
+
+Omit `--check` to run the comparison with another installed gpxpy version.

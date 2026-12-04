@@ -64,3 +64,7 @@ jobs:
           python -m pip install --only-binary=:all: Fiona==1.10.1
           npm install --prefix "$RUNNER_TEMP/route-exporters" --ignore-scripts --no-audit --no-fund @tmcw/togeojson@7.1.4 @xmldom/xmldom@0.9.12
           python -m benchmarks.gpx.check_exports "$RUNNER_TEMP/route-exporters"
+      - name: Reproduce a reported gpxpy simplification failure and its controls
+        run: |
+          python -m pip install --only-binary=:all: gpxpy==1.6.2
+          python -m benchmarks.gpx.check_simplification --check
