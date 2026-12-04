@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>straight-1km</name>
+    <trkseg>
+      <trkpt lat="0.00000000" lon="-145.00000000" />
+      <trkpt lat="0.00000000" lon="-144.99910168" />
+      <trkpt lat="0.00000000" lon="-144.99820337" />
+      <trkpt lat="0.00000000" lon="-144.99730505" />
+      <trkpt lat="0.00000000" lon="-144.99640674" />
+      <trkpt lat="0.00000000" lon="-144.99550842" />
+      <trkpt lat="0.00000000" lon="-144.99461011" />
+      <trkpt lat="0.00000000" lon="-144.99371179" />
+      <trkpt lat="0.00000000" lon="-144.99281348" />
+      <trkpt lat="0.00000000" lon="-144.99191516" />
+      <trkpt lat="0.00000000" lon="-144.99101685" />
+    </trkseg>
+  </trk>
+</gpx>

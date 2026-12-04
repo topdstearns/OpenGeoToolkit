@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>loop-forward</name>
+    <trkseg>
+      <trkpt lat="0.00000000" lon="-147.00000000" />
+      <trkpt lat="0.00000000" lon="-146.99371179" />
+      <trkpt lat="0.00298442" lon="-146.99191516" />
+      <trkpt lat="0.00560709" lon="-146.99775421" />
+      <trkpt lat="0.00000000" lon="-147.00000000" />
+    </trkseg>
+  </trk>
+</gpx>

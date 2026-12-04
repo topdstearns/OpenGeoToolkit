@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <rte>
+    <name>elbow-resampled</name>
+    <rtept lat="0.00000000" lon="-149.00000000" />
+    <rtept lat="0.00000000" lon="-148.99910168" />
+    <rtept lat="0.00000000" lon="-148.99820337" />
+    <rtept lat="0.00000000" lon="-148.99730505" />
+    <rtept lat="0.00000000" lon="-148.99640674" />
+    <rtept lat="0.00000000" lon="-148.99550842" />
+    <rtept lat="0.00000000" lon="-148.99461011" />
+    <rtept lat="0.00000000" lon="-148.99371179" />
+    <rtept lat="0.00000000" lon="-148.99281348" />
+    <rtept lat="0.00090437" lon="-148.99281348" />
+    <rtept lat="0.00180874" lon="-148.99281348" />
+    <rtept lat="0.00271311" lon="-148.99281348" />
+    <rtept lat="0.00361748" lon="-148.99281348" />
+    <rtept lat="0.00452185" lon="-148.99281348" />
+    <rtept lat="0.00542622" lon="-148.99281348" />
+    <rtept lat="0.00633059" lon="-148.99281348" />
+    <rtept lat="0.00723496" lon="-148.99281348" />
+  </rte>
+</gpx>

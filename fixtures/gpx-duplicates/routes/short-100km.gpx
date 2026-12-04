@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>short-100km</name>
+    <trkseg>
+      <trkpt lat="0.00000000" lon="-154.00000000" />
+      <trkpt lat="0.00000000" lon="-153.91016847" />
+      <trkpt lat="0.00000000" lon="-153.82033694" />
+      <trkpt lat="0.00000000" lon="-153.73050541" />
+      <trkpt lat="0.00000000" lon="-153.64067389" />
+      <trkpt lat="0.00000000" lon="-153.55084236" />
+      <trkpt lat="0.00000000" lon="-153.46101083" />
+      <trkpt lat="0.00000000" lon="-153.37117930" />
+      <trkpt lat="0.00000000" lon="-153.28134777" />
+      <trkpt lat="0.00000000" lon="-153.19151624" />
+      <trkpt lat="0.00000000" lon="-153.10168472" />
+    </trkseg>
+  </trk>
+</gpx>

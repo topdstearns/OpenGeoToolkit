@@ -1,0 +1,9 @@
+case,first,second,radius_m,min_fraction,expected_similar
+different-point-density,elbow-sparse.gpx,elbow-resampled.gpx,25,0.90,true
+reversed-loop,loop-forward.gpx,loop-reverse.gpx,25,0.90,true
+one-way-containment,short-100km.gpx,long-200km.gpx,25,0.90,false
+intersecting-offset-routes,elbow-sparse.gpx,elbow-shifted.gpx,25,0.90,false
+parallel-default,straight-1km.gpx,parallel-35m.gpx,25,0.90,false
+parallel-wider-radius,straight-1km.gpx,parallel-35m.gpx,50,0.90,true
+extension-default,straight-1km.gpx,straight-1.2km.gpx,25,0.90,false
+extension-lower-coverage,straight-1km.gpx,straight-1.2km.gpx,25,0.80,true

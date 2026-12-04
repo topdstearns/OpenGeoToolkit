@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>elbow-shifted</name>
+    <trkseg>
+      <trkpt lat="0.00180874" lon="-148.99820337" />
+      <trkpt lat="0.00180874" lon="-148.99101685" />
+      <trkpt lat="0.00904369" lon="-148.99101685" />
+    </trkseg>
+  </trk>
+</gpx>

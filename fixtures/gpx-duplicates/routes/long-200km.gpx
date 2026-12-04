@@ -1,0 +1,29 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>long-200km</name>
+    <trkseg>
+      <trkpt lat="0.00000000" lon="-154.00000000" />
+      <trkpt lat="0.00000000" lon="-153.91016847" />
+      <trkpt lat="0.00000000" lon="-153.82033694" />
+      <trkpt lat="0.00000000" lon="-153.73050541" />
+      <trkpt lat="0.00000000" lon="-153.64067389" />
+      <trkpt lat="0.00000000" lon="-153.55084236" />
+      <trkpt lat="0.00000000" lon="-153.46101083" />
+      <trkpt lat="0.00000000" lon="-153.37117930" />
+      <trkpt lat="0.00000000" lon="-153.28134777" />
+      <trkpt lat="0.00000000" lon="-153.19151624" />
+      <trkpt lat="0.00000000" lon="-153.10168472" />
+      <trkpt lat="0.00000000" lon="-153.01185319" />
+      <trkpt lat="0.00000000" lon="-152.92202166" />
+      <trkpt lat="0.00000000" lon="-152.83219013" />
+      <trkpt lat="0.00000000" lon="-152.74235860" />
+      <trkpt lat="0.00000000" lon="-152.65252707" />
+      <trkpt lat="0.00000000" lon="-152.56269555" />
+      <trkpt lat="0.00000000" lon="-152.47286402" />
+      <trkpt lat="0.00000000" lon="-152.38303249" />
+      <trkpt lat="0.00000000" lon="-152.29320096" />
+      <trkpt lat="0.00000000" lon="-152.20336943" />
+    </trkseg>
+  </trk>
+</gpx>

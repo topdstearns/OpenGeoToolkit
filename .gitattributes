@@ -1,3 +1,5 @@
 examples/*.json text eol=lf
 benchmarks/rivers/*.jsonl text eol=lf
 benchmarks/rivers/*.csv text eol=lf
+fixtures/gpx-duplicates/routes/*.gpx text eol=lf
+fixtures/gpx-duplicates/cases.csv text eol=lf

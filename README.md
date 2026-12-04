@@ -4,6 +4,8 @@ OpenGeoToolkit compares the shapes of two planar routes and lets another person 
 
 On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
 
+Developing a GPX duplicate detector? Ten synthetic files cover re-exports, reversed loops, partial overlap, and routes that cross only once. Each pair comes with a distance threshold and an expected answer. A generator also produces 1,000 routes for testing a spatial prefilter. [Use the GPX test cases](fixtures/gpx-duplicates/README.md)
+
 ## Quick start
 
 With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.2.0) and run the same command from any directory.

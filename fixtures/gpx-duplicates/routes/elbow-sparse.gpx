@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="OpenGeoToolkit">
+  <trk>
+    <name>elbow-sparse</name>
+    <trkseg>
+      <trkpt lat="0.00000000" lon="-149.00000000" />
+      <trkpt lat="0.00000000" lon="-148.99281348" />
+      <trkpt lat="0.00723496" lon="-148.99281348" />
+    </trkseg>
+  </trk>
+</gpx>

@@ -25,6 +25,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Compare the example routes
         run: python -m opengeotoolkit compare examples/route_a.json examples/route_b.json --allow-reverse
+      - name: Reproduce the synthetic GPX files byte for byte
+        run: python -m benchmarks.gpx.generate --check
       - name: Reproduce the river benchmark offline
         run: |
           python -m unittest benchmarks.rivers.test_protocol
@@ -51,3 +53,7 @@ jobs:
         run: python -m benchmarks.rivers.prepare --check
       - name: Verify every published score and rank
         run: python -m benchmarks.rivers.reference
+      - name: Check GPX duplicate verdicts and the 1,000-route workload
+        run: |
+          python -m benchmarks.gpx.generate --load-dir "$RUNNER_TEMP/gpx-workload"
+          python -m benchmarks.gpx.reference --load-dir "$RUNNER_TEMP/gpx-workload"
