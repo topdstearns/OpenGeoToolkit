@@ -59,3 +59,8 @@ jobs:
           python -m benchmarks.gpx.reference --load-dir "$RUNNER_TEMP/gpx-workload"
       - name: Verify continuous coverage, gap positions, and the local projection
         run: python -m benchmarks.gpx.check_coverage
+      - name: Compare real GDAL and toGeoJSON exports with their source GPX
+        run: |
+          python -m pip install --only-binary=:all: Fiona==1.10.1
+          npm install --prefix "$RUNNER_TEMP/route-exporters" --ignore-scripts --no-audit --no-fund @tmcw/togeojson@7.1.4 @xmldom/xmldom@0.9.12
+          python -m benchmarks.gpx.check_exports "$RUNNER_TEMP/route-exporters"

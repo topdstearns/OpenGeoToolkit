@@ -161,7 +161,8 @@ def planar_coverage(first, second, *, radius_m=25.0, min_fraction=0.9):
     }
 
 
-def compare_files(first, second, *, radius_m=25.0, min_fraction=0.9):
+def compare_files(first, second, *, radius_m=25.0, min_fraction=0.9, ignore_points=False):
     """Compare GPX or GeoJSON files locally and return a coordinate-free report."""
-    a, b = project_pair(read_parts(first), read_parts(second))
+    a, b = project_pair(read_parts(first, ignore_points=ignore_points),
+                        read_parts(second, ignore_points=ignore_points))
     return planar_coverage(a, b, radius_m=radius_m, min_fraction=min_fraction)

@@ -33,3 +33,15 @@ python -m benchmarks.gpx.reference --load-dir gpx-workload
 The grid contains 990 separated routes. Ten cells have a second export in reverse. Across the 1,000 distinct files there are 499,500 unordered pairs. A 25 m bounding-box query admits exactly the ten expected pairs. To measure your detector's runtime, run it on that directory and compare the groups it returns with the ten `cell-NNN` / `cell-NNN-reverse` pairs.
 
 The corpus is available under the project's [MIT license](../../LICENSE). The four default cases follow the examples requested in [gpx-manager issue 17](https://github.com/ikrysteq/gpx-manager/issues/17).
+
+## Checking real converters
+
+The [synthetic GPX recording](../../examples/recording-with-waypoint.gpx) contains a track in two parts and one distant waypoint. The converter check reads the track and waypoint layers with GDAL through Fiona and separately converts the original file with toGeoJSON. Each result must preserve both line parts, match the original in both directions, and keep the uncovered stretch of the continuous reference track at metres 325 to 675.
+
+With Node.js and a Python 3.12 virtual environment, run the commands below from the repository root. Give npm a dedicated directory for its two test dependencies. The Python package itself uses only the standard library.
+
+```sh
+python -m pip install --only-binary=:all: Fiona==1.10.1
+npm install --prefix ./build/route-exporters --ignore-scripts --no-audit --no-fund @tmcw/togeojson@7.1.4 @xmldom/xmldom@0.9.12
+python -m benchmarks.gpx.check_exports ./build/route-exporters
+```

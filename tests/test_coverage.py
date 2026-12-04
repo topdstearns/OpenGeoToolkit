@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures" / "gpx-duplicates"
 STRAIGHT = FIXTURES / "routes" / "straight-1km.gpx"
 SPLIT = ROOT / "examples" / "recording-gap.geojson"
+WAYPOINT_GPX = ROOT / "examples" / "recording-with-waypoint.gpx"
 
 
 class ContinuousCoverageTests(unittest.TestCase):
@@ -38,6 +39,41 @@ class ContinuousCoverageTests(unittest.TestCase):
         self.assertEqual(set(report), {"schema", "radius_m", "min_fraction", "ok", "first", "second"})
         self.assertEqual(set(report["first"]), {"length_m", "covered_m", "fraction", "gaps"})
         self.assertEqual(set(gap), {"part", "start_m", "end_m"})
+
+    def test_mixed_geojson_waypoints_do_not_change_parts_projection_or_gaps(self):
+        linework = json.loads(SPLIT.read_bytes())
+        waypoints = [{"type": "MultiPoint", "coordinates": [[50, 60], [-150, 0]]},
+                     {"type": "Point", "coordinates": [10, -85]}]
+        mixed = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {}, "geometry": {
+                "type": "GeometryCollection", "geometries": [waypoints[0], linework, waypoints[1]]}}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "export.geojson"
+            path.write_text(json.dumps(mixed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "line geometries"):
+                read_parts(path)
+            self.assertEqual(read_parts(path, ignore_points=True), read_parts(WAYPOINT_GPX))
+            self.assertEqual(compare_files(STRAIGHT, path, ignore_points=True), compare_files(STRAIGHT, SPLIT))
+            command = [sys.executable, "-m", "opengeotoolkit", "coverage", str(path),
+                       str(WAYPOINT_GPX), "--ignore-points", "--min-fraction", "1"]
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["ok"])
+
+    def test_ignoring_points_requires_linework_and_preserves_other_validation(self):
+        point = {"type": "Point", "coordinates": [0, 0]}
+        polygon = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+        linework = json.loads(SPLIT.read_bytes())
+        wrong_crs = dict(point, crs={"type": "name", "properties": {"name": "EPSG:3857"}})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.geojson"
+            for geometries, message in (([point], "no linework"), ([linework, polygon], "line geometries"),
+                                        ([linework, wrong_crs], "CRS84")):
+                with self.subTest(message=message):
+                    path.write_text(json.dumps({"type": "GeometryCollection", "geometries": geometries}),
+                                    encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, message):
+                        compare_files(path, WAYPOINT_GPX, ignore_points=True)
 
     def test_crossing_can_be_missed_between_sparse_vertices(self):
         a, b = [[(0, 0), (10, 0)]], [[(5, -3), (5, 3)]]

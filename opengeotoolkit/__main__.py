@@ -24,6 +24,8 @@ def main():
     coverage.add_argument("second", type=Path)
     coverage.add_argument("--radius-m", type=float, default=25.0, help="distance in metres (default: 25)")
     coverage.add_argument("--min-fraction", type=float, default=0.9, help="minimum in each direction (default: 0.9)")
+    coverage.add_argument("--ignore-points", action="store_true",
+                          help="skip GeoJSON Point and MultiPoint waypoints when comparing linework")
     check_result = sub.add_parser("replay", help="recompute a saved comparison from the original files")
     check_result.add_argument("receipt", type=Path)
     check_result.add_argument("first", type=Path)
@@ -49,7 +51,8 @@ def main():
             result = receipt if args.receipt else receipt["result"]
         elif args.cmd == "coverage":
             from .coverage import compare_files
-            result = compare_files(args.first, args.second, radius_m=args.radius_m, min_fraction=args.min_fraction)
+            result = compare_files(args.first, args.second, radius_m=args.radius_m, min_fraction=args.min_fraction,
+                                   ignore_points=args.ignore_points)
         elif args.cmd == "replay":
             result = replay(read(args.receipt), args.first.read_bytes(), args.second.read_bytes())
         elif args.cmd == "manifest":

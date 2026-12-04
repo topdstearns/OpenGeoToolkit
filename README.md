@@ -8,7 +8,7 @@ Developing a GPX duplicate detector? Ten synthetic files cover re-exports, rever
 
 ## Quick start
 
-With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.3.0) and run the same command from any directory.
+With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [latest GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/latest) and run the same command from any directory.
 
 ```sh
 python -m opengeotoolkit dashboard
@@ -31,6 +31,16 @@ The entire split recording falls within 25 m of the continuous track. In the rev
 Use `--radius-m` to set the distance and `--min-fraction` to set the minimum coverage required in **each** direction. Defaults are 25 m and 0.90. The command prints JSON and returns exit code `0` when both directions pass, `1` when either misses the threshold, or `2` for invalid input. Reports contain lengths, fractions and offsets within numbered parts. They omit coordinates, timestamps, file paths and track names.
 
 Python applications can call `opengeotoolkit.coverage.compare_files(a, b)`. For data already projected into a shared metre coordinate system, `planar_coverage(parts_a, parts_b)` accepts a sequence of polylines for each input. Both functions return the same report.
+
+### Compare a track with an export that includes waypoints
+
+A GPX waypoint can mark a distant landmark. Converters can include it as a GeoJSON `Point` alongside the recorded track. Add `--ignore-points` to measure the lines in that export. The option also skips `MultiPoint` geometries. A file containing only waypoints has no travelled distance to compare.
+
+```sh
+python -m opengeotoolkit coverage original.gpx exported.geojson --ignore-points
+```
+
+The equivalent Python call is `compare_files(a, b, ignore_points=True)`. Using GDAL and toGeoJSON, each export of the synthetic two-part track matched its source in both directions. Compared with the continuous track, both exports preserved the gap from metre 325 to 675. [Reproduce the converter checks](fixtures/gpx-duplicates/README.md#checking-real-converters)
 
 ### Replay a result
 

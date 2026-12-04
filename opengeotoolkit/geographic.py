@@ -47,7 +47,7 @@ def _gpx_parts(path):
                 yield points(segment, "trkpt")
 
 
-def _geojson_parts(obj):
+def _geojson_parts(obj, ignore_points):
     if not isinstance(obj, dict):
         raise ValueError("Expected a GeoJSON line geometry or feature")
     crs = obj.get("crs")
@@ -58,13 +58,15 @@ def _geojson_parts(obj):
             raise ValueError("GeoJSON must use WGS84 longitude, latitude (CRS84)")
     kind = obj.get("type")
     if kind == "Feature":
-        yield from _geojson_parts(obj.get("geometry"))
+        yield from _geojson_parts(obj.get("geometry"), ignore_points)
     elif kind in ("FeatureCollection", "GeometryCollection"):
         items = obj.get("features" if kind == "FeatureCollection" else "geometries")
         if not isinstance(items, list):
             raise ValueError("Expected a list of GeoJSON collection members")
         for item in items:
-            yield from _geojson_parts(item)
+            yield from _geojson_parts(item, ignore_points)
+    elif ignore_points and kind in ("Point", "MultiPoint"):
+        return
     elif kind in ("LineString", "MultiLineString"):
         coordinates = obj.get("coordinates")
         lines = [coordinates] if kind == "LineString" else coordinates
@@ -80,13 +82,16 @@ def _geojson_parts(obj):
         raise ValueError("Only GeoJSON line geometries and collections of lines are supported")
 
 
-def read_parts(path):
-    """Read GPX track segments/routes or GeoJSON linework without connecting parts."""
+def read_parts(path, *, ignore_points=False):
+    """Read disconnected linework. Optionally skip GeoJSON waypoint geometries."""
     path = Path(path)
     if path.suffix.lower() == ".gpx":
         return list(_gpx_parts(path))
     if path.suffix.lower() in (".json", ".geojson"):
-        return list(_geojson_parts(json.loads(path.read_bytes())))
+        parts = list(_geojson_parts(json.loads(path.read_bytes()), ignore_points))
+        if ignore_points and not parts:
+            raise ValueError("GeoJSON contains no linework to compare")
+        return parts
     raise ValueError("Expected a .gpx, .geojson, or .json file")
 
 
