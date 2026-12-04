@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Route comparison · OpenGeoToolkit</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <span class="brand">OpenGeoToolkit</span>
+      <span class="local">Local workspace</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <h1>Route comparison</h1>
+        <p>Inspect two planar routes in their original coordinates or align them by shape.</p>
+      </div>
+      <button id="save-receipt" class="primary" disabled>Save comparison receipt</button>
+    </div>
+    <div class="workspace">
+      <section class="panel plot-panel" aria-labelledby="plot-title">
+        <div class="plot-heading">
+          <h2 id="plot-title">Route overlay</h2>
+          <div class="views" role="group" aria-label="Coordinate view">
+            <button id="original" aria-pressed="true">Original</button>
+            <button id="aligned" aria-pressed="false">Aligned</button>
+          </div>
+        </div>
+        <figure>
+          <canvas id="plot" role="img" aria-label="Plot of routes A and B"></canvas>
+          <figcaption>
+            <span class="legend"><i class="line-a"></i>Route A</span>
+            <span class="legend"><i class="line-b"></i>Route B</span>
+            <span id="units">Input coordinates</span>
+          </figcaption>
+        </figure>
+        <p id="view-note">Both routes share one coordinate frame. A circle marks the start of each route.</p>
+        <div class="metrics">
+          <div><span>Best shape cost</span><strong id="cost">—</strong></div>
+          <div><span>Best direction</span><strong id="direction">—</strong></div>
+          <div><span>Samples per route</span><strong id="sample-result">—</strong></div>
+        </div>
+        <p class="cost-note">Lower cost means closer shape alignment. Routes far apart can have the same shape.</p>
+      </section>
+      <section class="panel input-panel" aria-labelledby="inputs-title">
+        <h2 id="inputs-title">Inputs</h2>
+        <label class="field">Synthetic example
+          <select id="scenario">
+            <option value="offset">Offset and scaled</option>
+            <option value="reverse">Return journey</option>
+            <option value="detour">Added detour</option>
+            <option value="custom" hidden>Custom inputs</option>
+          </select>
+        </label>
+        <div class="routes">
+          <div class="file-slot" data-index="0">
+            <div class="file-heading"><strong>Route A</strong><button class="link" id="save-a">Save input A</button></div>
+            <label class="drop">
+              <input type="file" id="file-a" accept=".json,application/json" aria-label="Choose Route A">
+              <span class="filename" id="name-a">Choose a file</span>
+              <span class="drop-note">Drop JSON or browse</span>
+            </label>
+          </div>
+          <div class="file-slot" data-index="1">
+            <div class="file-heading"><strong>Route B</strong><button class="link" id="save-b">Save input B</button></div>
+            <label class="drop">
+              <input type="file" id="file-b" accept=".json,application/json" aria-label="Choose Route B">
+              <span class="filename" id="name-b">Choose a file</span>
+              <span class="drop-note">Drop JSON or browse</span>
+            </label>
+          </div>
+        </div>
+        <p class="hint">Use JSON arrays of [x, y] points in the same projected coordinate system. Each file can be up to 1 MiB.</p>
+        <div class="settings">
+          <label class="field">Samples per route
+            <input type="number" id="samples" min="2" max="256" step="1" value="32">
+          </label>
+          <label class="check"><input type="checkbox" id="reverse"> Try Route B in reverse</label>
+        </div>
+      </section>
+    </div>
+    <footer>
+      <p id="status" role="status" aria-live="polite">Loading example…</p>
+      <span>Files are processed on this computer.</span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opengeotoolkit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline route shape comparison and research file integrity utilities"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,3 +16,7 @@ opengeotoolkit = "opengeotoolkit.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["opengeotoolkit*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+opengeotoolkit = ["web/*.html", "web/*.css", "web/*.js"]

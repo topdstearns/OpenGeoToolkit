@@ -1,10 +1,32 @@
-# OpenGeoToolkit (proposed name)
+# OpenGeoToolkit
 
-Early-stage, dependency-free Python utilities for reproducible planar route analysis and research file integrity. This is a small starter implementation, not an established GIS package or navigation tool. All included routes are synthetic.
+OpenGeoToolkit compares the shapes of two planar routes and lets another person replay the result from the original files. It runs offline using the Python standard library. All included routes are synthetic.
 
 ## Quick start
 
-Python 3.11+; no administrator access, pip installation or network access is needed to run from the repository directory.
+With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.2.0) and run the same command from any directory.
+
+```sh
+python -m opengeotoolkit dashboard
+```
+
+The dashboard opens on this computer and starts with two synthetic routes. In **Original**, they occupy different places. Switch to **Aligned** to see how closely their shapes agree after removing the starting offset and scaling each by its length. Try **Return journey** and switch reversal off to see the effect of travel direction. Drag in your own UTF-8 JSON files to run the same comparison. Press Ctrl+C in the terminal to stop the dashboard.
+
+![The local dashboard showing two offset synthetic routes, their shape cost, and the file controls](docs/dashboard.png)
+
+### Replay a result
+
+In the **Offset and scaled** example, choose **Save input A**, **Save input B**, and **Save comparison receipt**. In the directory with those three downloads, run this command using an installed copy of OpenGeoToolkit. When running from a checkout, pass the paths to the downloaded files instead.
+
+```sh
+python -m opengeotoolkit replay comparison-receipt.json baseline.json offset.json
+```
+
+The receipt records the two SHA-256 hashes, toolkit version, sample count, reversal setting, and scores. Replay checks the exact file bytes before recomputing the comparison. Even a change in whitespace or line endings changes the hash. Scores use a relative tolerance of `1e-12` and an absolute tolerance of `1e-15` to allow for floating-point differences. Exit codes are `0` for a match, `1` for a mismatch, and `2` for invalid input. A receipt contains no filenames or coordinates. Anyone who already has candidate input files can compare their hashes. It carries no digital signature.
+
+### Command line
+
+From the checkout, run the tests, compare the supplied files, or hash them. Add `--receipt` to `compare` to print the same receipt format used by the dashboard.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -12,7 +34,7 @@ python -m opengeotoolkit compare examples/route_a.json examples/route_b.json --a
 python -m opengeotoolkit manifest . examples/route_a.json examples/route_b.json
 ```
 
-Save the manifest JSON to a UTF-8 file (PowerShell: pipe to `Set-Content -Encoding utf8 manifest.json`) and verify:
+Save the manifest JSON to a UTF-8 file. In Windows PowerShell, pipe the `manifest` command to `Set-Content -Encoding utf8 manifest.json`. Then verify the files.
 
 ```sh
 python -m opengeotoolkit verify . manifest.json
@@ -20,7 +42,7 @@ python -m opengeotoolkit verify . manifest.json
 
 ## Methods and limits
 
-Routes are arrays of planar `[x,y]` points in a common projected CRS. Do not use raw latitude/longitude or mix coordinate systems. The comparator resamples by arc length, translates the starting point to zero, scales by route length, and computes dynamic time warping using Euclidean cost, divided by the combined sample count. A lower value indicates closer shape alignment under this particular method; zero means identical sampled normalized sequences (or a zero-cost alignment). Rotation is not normalized. Optional reversal is explicit. The result is not a probability, significance test, or proof of real-world correspondence. No network retrieval or GIS projection is implemented yet.
+Supply an array such as `[[0,0],[3,0],[3,2]]` for each route. Coordinates must be finite planar `[x,y]` points in the same projected coordinate system and units. Project raw latitude/longitude before importing. The toolkit resamples by arc length, subtracts the starting point, divides by route length, and computes dynamic time warping using Euclidean cost divided by the combined sample count. Lower costs indicate closer shape alignment. Rotation affects the score. Reversal is optional, and forward wins a tie. Widely separated routes can have a cost near zero. The score cannot establish physical proximity, route identity, or statistical significance.
 
 The manifest module hashes explicitly selected files, refuses unsafe paths and symbolic links, and reports changed or missing files. SHA-256 establishes content consistency, not source authenticity or licensing. Use trusted local directories; this is not a sandbox for hostile concurrent filesystem changes.
 
@@ -28,9 +50,9 @@ The manifest module hashes explicitly selected files, refuses unsafe paths and s
 
 - Validate against independently selected route controls and compare with existing GIS libraries.
 - Add explicit CRS metadata and optional geographic coordinate support.
-- Add GeoJSON import, machine-readable provenance records, and an offline visual comparison interface.
+- Add GeoJSON import with explicit coordinate-system handling.
 - Gather feedback from actual users before claiming adoption or compatibility.
 
 ## Contribution and license
 
-See CONTRIBUTING.md. Original starter code and synthetic examples are offered under MIT, subject to the repository owner's review before publication. No third-party book scans, private research, or datasets are included. Review the project name for conflicts before any registry publication.
+If you use OpenGeoToolkit in a real workflow, [share a use case](https://github.com/topdstearns/OpenGeoToolkit/issues/new?template=use-case.yml). A public script or a small synthetic example can help reproduce what you observed. The [contribution guide](CONTRIBUTING.md) covers bug reports and changes. The code and synthetic examples are available under the [MIT license](LICENSE).

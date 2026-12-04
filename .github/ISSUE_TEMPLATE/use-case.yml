@@ -1,0 +1,23 @@
+name: Share a use case
+description: Describe a real comparison you ran and what you learned from it.
+title: "[Use case] "
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What were you trying to find out?
+      description: Describe the workflow and which OpenGeoToolkit version you used.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did the comparison show?
+      description: Mention the settings you used and any result that was difficult to interpret.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Optional public example
+      description: Link a public script or supply a small synthetic route others can reproduce. Keep private coordinates and paths out of the report.

@@ -9,7 +9,9 @@ def resample(points, count=32):
         raise ValueError("sample count must be between 2 and 256")
     clean = []
     for p in points:
-        if len(p) != 2 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in p):
+        if len(p) != 2 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in p
+        ):
             raise ValueError("each point must contain two finite numeric coordinates")
         p = tuple(map(float, p))
         if not clean or p != clean[-1]:
@@ -52,11 +54,30 @@ def dtw(a, b):
     return prev[-1]/(len(a)+len(b))
 
 
-def compare(a,b,count=32,allow_reverse=False):
-    """Translation/scale-invariant comparison; orientation is preserved."""
-    first, second = normalize(a,count), normalize(b,count)
-    forward = dtw(first,second)
-    reverse = dtw(first,normalize(list(reversed(b)),count)) if allow_reverse else None
-    return {"samples":count,"forward_cost":forward,"reverse_cost":reverse,
-            "best_cost":min(forward,reverse) if reverse is not None else forward,
-            "best_direction":"reverse" if reverse is not None and reverse < forward else "forward"}
+def compare_with_alignment(a, b, count=32, allow_reverse=False):
+    """Return the scores and the two normalized sequences used for the best score."""
+    first = normalize(a, count)
+    second = normalize(b, count)
+    forward = dtw(first, second)
+    reverse = None
+    direction = "forward"
+    if allow_reverse:
+        reversed_second = normalize(list(reversed(b)), count)
+        reverse = dtw(first, reversed_second)
+        if reverse < forward:
+            second = reversed_second
+            direction = "reverse"
+    result = {
+        "samples": count,
+        "forward_cost": forward,
+        "reverse_cost": reverse,
+        "best_cost": reverse if direction == "reverse" else forward,
+        "best_direction": direction,
+    }
+    return result, (first, second)
+
+
+def compare(a, b, count=32, allow_reverse=False):
+    """Compare route shapes after translation and uniform scaling."""
+    result, _ = compare_with_alignment(a, b, count, allow_reverse)
+    return result
