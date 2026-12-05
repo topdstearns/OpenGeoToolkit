@@ -82,3 +82,24 @@ python -m benchmarks.gpx.check_simplification_frames
 ```
 
 The turnaround column uses the released `gpxsimplify -d 10` command on the three public example points. The 168 cases exercise one short track shape under different orientations and map positions. [Published command](https://pypi.org/project/gpx-cmd-tools/0.0.1/) · [Four-point upstream review](https://github.com/tkrajina/gpxpy/pull/328#issuecomment-7426938460)
+
+### What Gpxity saves to disk
+
+Gpxity is a separately published GPX editor. Its `gpxdo fix --simplify 10` command invokes gpxpy with a 10 m tolerance and rewrites the local GPX file when the point count changes. We ran the unmodified Gpxity 1.7.2 command on disposable synthetic tracks, reopened each file by its original path, and measured it with OpenGeoToolkit. The editor's release dates from January 2020. [Published wheel](https://pypi.org/project/Gpxity/1.7.2/) · [Editor save operation](https://github.com/wrohdewald/Gpxity/blob/0387d1bd19d4b1db7a09eaf17e0d6dde716f669a/bin/gpxdo#L1045) · [Call to gpxpy](https://github.com/wrohdewald/Gpxity/blob/0387d1bd19d4b1db7a09eaf17e0d6dde716f669a/gpxity/gpx.py#L1079)
+
+| Installed gpxpy | Saved length of the 4,341.46 m turnaround | Vertices saved on the four-point bend | Original bend track covered at 10 m |
+| --- | ---: | --- | ---: |
+| PyPI 1.6.2 | 111.32 m | 1, 2, 4 | 100% |
+| Upstream proposal `211440a` | 4,341.46 m | 1, 4 | 81.92% |
+| Tested correction `f0e2a8d` | 4,341.46 m | 1, 2, 4 | 100% |
+
+On the turnaround, only 3.02% of the original path lay within 10 m of the file saved with gpxpy 1.6.2. The proposed and corrected revisions both kept all three vertices, so the editor left that file byte-for-byte intact. On the straight control, all three revisions removed the middle vertex and kept 100% coverage in both directions.
+
+To repeat the released case in a virtual environment, run these commands from the OpenGeoToolkit checkout. The benchmark creates fresh inputs for every comparison.
+
+```sh
+python -m pip install "Gpxity==1.7.2" "gpxpy==1.6.2" "windows-curses; sys_platform == 'win32'"
+python -m benchmarks.gpx.check_gpxdo --expect release
+```
+
+The reference CI installs each candidate from a hash-pinned source archive. The benchmark also checks the loaded simplifier's source digest before comparing results. [Benchmark](../../benchmarks/gpx/check_gpxdo.py) · [Pinned commands](../../.github/workflows/tests.yml)

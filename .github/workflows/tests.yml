@@ -77,3 +77,11 @@ jobs:
           python -m pip install --only-binary=:all: gpxpy==1.6.2
           python -m benchmarks.gpx.check_simplification --check
           python -m benchmarks.gpx.check_simplification_frames --check
+      - name: Check the GPX files saved by Gpxity's published editor
+        run: |
+          python -m pip install --only-binary=:all: "Gpxity @ https://files.pythonhosted.org/packages/75/8a/bdf2964eaf232f82602fc9c21e2ec9844810d5b2ef1e1d7c432a547a7927/Gpxity-1.7.2-py3-none-any.whl#sha256=e0bb5ebe2fde5909a450691df0846c9d46e673ea49199e8a7f64b48359eb168b"
+          python -m benchmarks.gpx.check_gpxdo --expect release
+          python -m pip install --no-deps --force-reinstall "gpxpy @ https://codeload.github.com/tkrajina/gpxpy/tar.gz/211440a53097712ee6ccfaa4d4f052baaaf60421#sha256=1e28fcf8f4c04abd074be78ca94456023f4aa0f2249bc5c27f050df09a1c9459"
+          python -m benchmarks.gpx.check_gpxdo --expect proposal
+          python -m pip install --no-deps --force-reinstall "gpxpy @ https://codeload.github.com/topdstearns/gpxpy/tar.gz/f0e2a8d569d5938ce9b377f8d7dd9529a35a7ac6#sha256=3f668740e73d3b99b0d263f7dac99bb63b5e71ba88819b13914b3f9c7b34f54c"
+          python -m benchmarks.gpx.check_gpxdo --expect correction
