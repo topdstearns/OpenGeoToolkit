@@ -55,7 +55,9 @@ def _candidates(routes, radius):
         intervals = [s.bounds[axis] for segments in routes for s in segments]
         return max(hi for lo, hi in intervals) - min(lo for lo, hi in intervals)
 
-    axis = 0 if span(0) >= span(1) else 1
+    dimensions = range(len(routes[0][0].bounds))
+    axis = max(dimensions, key=span)
+    other_axes = tuple(i for i in dimensions if i != axis)
     events = []
     for side, segments in enumerate(routes):
         for i, segment in enumerate(segments):
@@ -66,11 +68,12 @@ def _candidates(routes, radius):
         if ending:
             del active[side][i]
             continue
-        lo, hi = routes[side][i].bounds[1 - axis]
-        for j, (other_lo, other_hi) in active[1 - side].items():
-            if lo <= other_hi + radius and other_lo <= hi + radius:
+        bounds = routes[side][i].bounds
+        for j, other in active[1 - side].items():
+            if all(bounds[k][0] <= other[k][1] + radius and other[k][0] <= bounds[k][1] + radius
+                   for k in other_axes):
                 yield (i, j) if side == 0 else (j, i)
-        active[side][i] = lo, hi
+        active[side][i] = bounds
 
 
 def _clip_band(bounds, value, slope, low, high):
@@ -132,16 +135,20 @@ def _summarize(segments, hits):
     return {"length_m": length, "covered_m": covered, "fraction": covered / length, "gaps": gaps}
 
 
+def _validate_settings(radius_m, min_fraction):
+    if type(radius_m) not in (float, int) or not math.isfinite(radius_m) or radius_m <= 0:
+        raise ValueError("Radius must be a finite positive distance in metres")
+    if type(min_fraction) not in (float, int) or not 0 <= min_fraction <= 1:
+        raise ValueError("Minimum fraction must be between 0 and 1")
+
+
 def planar_coverage(first, second, *, radius_m=25.0, min_fraction=0.9):
     """Compare two sequences of polyline parts in the same planar metre CRS.
 
     Weight each traversal by length. A gap gives metre offsets from the start of
     its one-based part. Disconnected parts are never joined.
     """
-    if type(radius_m) not in (float, int) or not math.isfinite(radius_m) or radius_m <= 0:
-        raise ValueError("Radius must be a finite positive distance in metres")
-    if type(min_fraction) not in (float, int) or not 0 <= min_fraction <= 1:
-        raise ValueError("Minimum fraction must be between 0 and 1")
+    _validate_settings(radius_m, min_fraction)
     routes = _segments(first), _segments(second)
     hits = [[[] for _ in segments] for segments in routes]
     for i, j in _candidates(routes, radius_m):
@@ -161,8 +168,15 @@ def planar_coverage(first, second, *, radius_m=25.0, min_fraction=0.9):
     }
 
 
-def compare_files(first, second, *, radius_m=25.0, min_fraction=0.9, ignore_points=False):
-    """Compare GPX or GeoJSON files locally and return a coordinate-free report."""
-    a, b = project_pair(read_parts(first, ignore_points=ignore_points),
-                        read_parts(second, ignore_points=ignore_points))
+def compare_files(first, second, *, radius_m=25.0, min_fraction=0.9, ignore_points=False,
+                  geodesic=False, chord_error_m=None):
+    """Compare local GPX or GeoJSON files. Geodesic mode returns coverage bounds."""
+    if chord_error_m is not None and not geodesic:
+        raise ValueError("A chord error applies only to geodesic coverage")
+    parts = read_parts(first, ignore_points=ignore_points), read_parts(second, ignore_points=ignore_points)
+    if geodesic:
+        from .geodesic import geodesic_coverage
+        return geodesic_coverage(*parts, radius_m=radius_m, min_fraction=min_fraction,
+                                 chord_error_m=0.05 if chord_error_m is None else chord_error_m)
+    a, b = project_pair(*parts)
     return planar_coverage(a, b, radius_m=radius_m, min_fraction=min_fraction)

@@ -23,6 +23,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run the test suite
         run: python -m unittest discover -s tests -v
+      - name: Verify the optional ellipsoidal comparison
+        run: |
+          python -m pip install --only-binary=:all: geographiclib==2.1
+          python -m unittest discover -s tests -p "test_geodesic.py" -v
       - name: Compare the example routes
         run: python -m opengeotoolkit compare examples/route_a.json examples/route_b.json --allow-reverse
       - name: Reproduce the synthetic GPX files byte for byte
@@ -59,6 +63,10 @@ jobs:
           python -m benchmarks.gpx.reference --load-dir "$RUNNER_TEMP/gpx-workload"
       - name: Verify continuous coverage, gap positions, and the local projection
         run: python -m benchmarks.gpx.check_coverage
+      - name: Verify long routes against PROJ and SciPy
+        run: |
+          python -m pip install --only-binary=:all: geographiclib==2.1
+          python -m benchmarks.gpx.check_geodesic_coverage --danube
       - name: Compare real GDAL and toGeoJSON exports with their source GPX
         run: |
           python -m pip install --only-binary=:all: Fiona==1.10.1

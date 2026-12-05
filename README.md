@@ -1,6 +1,6 @@
 # OpenGeoToolkit
 
-OpenGeoToolkit measures how much of two GPX or GeoJSON routes follows the same ground. It reports the distances along each route where they diverge. It also compares planar shapes and lets another person replay that comparison from the original files. All processing runs locally using the Python standard library.
+OpenGeoToolkit measures how much of two GPX or GeoJSON routes follows the same ground. It reports the distances along each route where they diverge. It also compares planar shapes and lets another person replay that comparison from the original files. All processing runs locally. Regional comparisons use the Python standard library. Long-route comparisons use optional GeographicLib.
 
 On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
 
@@ -31,6 +31,17 @@ The entire split recording falls within 25 m of the continuous track. In the rev
 Use `--radius-m` to set the distance and `--min-fraction` to set the minimum coverage required in **each** direction. Defaults are 25 m and 0.90. The command prints JSON and returns exit code `0` when both directions pass, `1` when either misses the threshold, or `2` for invalid input. Reports contain lengths, fractions and offsets within numbered parts. They omit coordinates, timestamps, file paths and track names.
 
 Python applications can call `opengeotoolkit.coverage.compare_files(a, b)`. For data already projected into a shared metre coordinate system, `planar_coverage(parts_a, parts_b)` accepts a sequence of polylines for each input. Both functions return the same report.
+
+### Compare long routes on WGS84
+
+The optional geodesic mode follows ellipsoidal paths between vertices anywhere on Earth. It gives lower and upper coverage fractions, so a comparison close to the threshold can report uncertainty. This example measures a 2,004 km synthetic track and an export with a gap at the dateline.
+
+```sh
+python -m pip install ".[geodesic]"
+python -m opengeotoolkit coverage examples/dateline-track.gpx examples/dateline-gap.geojson --geodesic --min-fraction 0.99
+```
+
+At a 25 m radius the export covers about 97.78% of the original. See the decision rules, error budget and a comparison of two published maps of the Danube. [WGS84 coverage](docs/geodesic-coverage.md)
 
 ### Compare a track with an export that includes waypoints
 
@@ -70,9 +81,9 @@ python -m opengeotoolkit verify . manifest.json
 
 ## Methods and limits
 
-`coverage` reads GPX 1.0/1.1 tracks and routes, and GeoJSON LineString or MultiLineString geometries, including collections of line features. Each track segment, route or GeoJSON line keeps its own part number. Elevation is ignored. Geographic inputs use WGS84 longitude and latitude. Vertices must lie within two angular degrees of the common local origin. The projection converts ellipsoid-surface positions to local east/north coordinates and joins consecutive projected vertices with straight segments. Distances along sparse or long routes depend on that model. [GPX format](https://www.topografix.com/GPX/1/1/) · [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946) · [Topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
+`coverage` reads GPX 1.0/1.1 tracks and routes, and GeoJSON LineString or MultiLineString geometries, including collections of line features. Each track segment, route or GeoJSON line keeps its own part number. Elevation is ignored. Geographic inputs use WGS84 longitude and latitude. In the default regional mode, vertices must lie within two angular degrees of the common local origin. The projection converts ellipsoid-surface positions to local east/north coordinates and joins consecutive projected vertices with straight segments. Distances along sparse or long routes depend on that model. [GPX format](https://www.topografix.com/GPX/1/1/) · [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946) · [Topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
 
-Coverage is measured continuously along the projected lines. A sweep finds nearby segment pairs. For each pair, the algorithm clips one segment against the other's rectangle and circular end caps, then combines overlapping intervals. This weights distance travelled, preserves repeated traversals, and gives gap boundaries between recorded vertices. Tests compare the clipping and gap positions with GEOS and the geographic projection with PROJ. [Independent verification](benchmarks/gpx/check_coverage.py)
+Regional coverage is measured continuously along the projected lines. A sweep finds nearby segment pairs. For each pair, the algorithm clips one segment against the other's rectangle and circular end caps, then combines overlapping intervals. This weights distance travelled, preserves repeated traversals, and gives gap boundaries between recorded vertices. Tests compare the clipping and gap positions with GEOS and the geographic projection with PROJ. [Independent verification](benchmarks/gpx/check_coverage.py)
 
 In a reported gpxpy simplification failure, a 4.34 km track shrank to 111 m. Only 3.02% of the original track lay within 10 m of the simplified output, although the simplified output had 100% coverage in the opposite direction. A separate control shows why the length fields also matter when a route retraces the same ground. [Reproduction and controls](fixtures/gpx-duplicates/README.md#checking-a-reported-track-simplification-failure)
 
@@ -83,7 +94,6 @@ The manifest module hashes explicitly selected files, refuses unsafe paths and s
 ## Roadmap
 
 - Extend the river benchmark to independently collected routes and segmented reaches.
-- Extend geographic coverage to longer journeys with a documented projection error budget.
 - Gather feedback from actual users before claiming adoption or compatibility.
 
 ## Contribution and license

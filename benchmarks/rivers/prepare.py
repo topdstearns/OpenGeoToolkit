@@ -42,7 +42,7 @@ def select(lines):
     return selected
 
 
-def read_source(scale, source_dir):
+def read_features(scale, source_dir):
     filename = f"ne_{scale}_rivers_lake_centerlines.geojson"
     if source_dir is None:
         url = f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{REVISION}/geojson/{filename}"
@@ -52,7 +52,11 @@ def read_source(scale, source_dir):
         data = (source_dir / filename).read_bytes()
     if hashlib.sha256(data).hexdigest() != SHA256[scale]:
         raise ValueError(f"Digest mismatch for {filename}")
-    return select(json.loads(data)["features"])
+    return json.loads(data)["features"]
+
+
+def read_source(scale, source_dir):
+    return select(read_features(scale, source_dir))
 
 
 def rebuild(source_dir):
