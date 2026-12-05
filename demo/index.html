@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Check how much of a GPS route survived an export. Compare GPX or GeoJSON files on your device with OpenGeoToolkit.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <title>Route coverage · OpenGeoToolkit</title>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap mast"><a class="brand" href="https://github.com/topdstearns/OpenGeoToolkit">OpenGeoToolkit</a><a href="https://github.com/topdstearns/OpenGeoToolkit/releases/tag/v0.4.0">v0.4.0</a></div></header>
+  <main class="wrap">
+    <h1>Check route coverage</h1>
+    <p class="intro">Find the stretch of a GPS recording that went missing in an export. Try a synthetic route or open two files on your device.</p>
+    <div class="layout">
+      <section class="panel controls" aria-labelledby="inputs">
+        <h2 id="inputs">Routes to compare</h2>
+        <form id="settings">
+          <fieldset id="fields" disabled>
+            <label>Route pair
+              <select id="scenario">
+                <option value="gap">A gap in a recording</option>
+                <option value="turnaround">A lost turnaround in gpxpy</option>
+                <option value="dateline">A gap at the dateline</option>
+                <option value="custom">My files</option>
+              </select>
+            </label>
+            <p class="context" id="description"></p>
+            <div id="file-fields" hidden>
+              <label>Original route<input id="first-file" type="file" accept=".gpx,.geojson,.json"></label>
+              <label>Exported route<input id="second-file" type="file" accept=".gpx,.geojson,.json"></label>
+              <p class="context">Select or drop one GPX or GeoJSON file per field, up to 8 MiB each. Both stay in this browser tab.</p>
+            </div>
+            <label>Distance model<select id="model"><option value="regional">Regional tangent plane</option><option value="geodesic">Worldwide · WGS84 geodesics</option></select></label>
+            <div class="numbers">
+              <label>Radius (m)<input id="radius" type="number" min="0" step="any" required value="25"></label>
+              <label>Coverage required (%)<input id="minimum" type="number" min="0" max="100" step="any" required value="90"></label>
+            </div>
+            <label class="check"><input id="ignore" type="checkbox"> Skip GeoJSON waypoints</label>
+            <button type="submit" class="primary" id="compare">Compare routes</button>
+          </fieldset>
+        </form>
+        <button type="button" id="reset" hidden>Reset reader</button>
+      </section>
+      <section class="panel report" aria-labelledby="report-heading" aria-busy="true" id="report-panel">
+        <h2 id="report-heading">Coverage report</h2>
+        <p id="status" role="status" aria-live="polite">Loading the route reader…</p>
+        <noscript>This tool needs JavaScript and WebAssembly. The same comparison is available in the Python package.</noscript>
+        <div id="results" hidden>
+          <div class="pairs" id="pairs"></div>
+          <h3 id="gaps-title">Gaps along each route</h3>
+          <p class="context" id="gap-note"></p>
+          <div id="gaps"></div>
+          <button type="button" id="download">Save JSON report</button>
+        </div>
+      </section>
+    </div>
+    <p class="privacy">Comparisons run in this tab after the reader loads. The JSON report contains distance measurements and part numbers. It omits names, coordinates and timestamps.</p>
+  </main>
+  <footer class="wrap"><a href="https://github.com/topdstearns/OpenGeoToolkit/blob/main/docs/geodesic-coverage.md">How coverage is measured</a><a href="notices.txt">Software notices</a></footer>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 OpenGeoToolkit measures how much of two GPX or GeoJSON routes follows the same ground. It reports the distances along each route where they diverge. It also compares planar shapes and lets another person replay that comparison from the original files. All processing runs locally. Regional comparisons use the Python standard library. Long-route comparisons use optional GeographicLib.
 
+**[Try the route reader in your browser](https://topdstearns.github.io/OpenGeoToolkit/)** with two GPX or GeoJSON files. Both stay on your device. One built-in example runs gpxpy's simplifier on a reported out-and-back failure so you can inspect the lost distance directly. [Reproduce the turnaround](https://topdstearns.github.io/OpenGeoToolkit/#turnaround)
+
 On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
 
 Developing a GPX duplicate detector? Ten synthetic files cover re-exports, reversed loops, partial overlap, and routes that cross only once. Each pair comes with a distance threshold and an expected answer. A generator also produces 1,000 routes for testing a spatial prefilter. [Use the GPX test cases](fixtures/gpx-duplicates/README.md)
