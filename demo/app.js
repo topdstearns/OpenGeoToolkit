@@ -8,6 +8,8 @@ const cases = {
     text: "A continuous one-kilometre track and an export with its middle section missing." },
   turnaround: { radius: 10, minimum: 100, model: "regional",
     text: "gpxpy 1.6.2 simplifies a synthetic out-and-back track here using a 10 m tolerance." },
+  bend: { radius: 10, minimum: 100, model: "regional",
+    text: "Run two gpxpy revisions on four synthetic vertices. Vertex 2 bends 12.26 m to the side. Vertex 3 overshoots the end by 7.81 m. The simplifier uses a 10 m tolerance." },
   dateline: { radius: 25, minimum: 99, model: "geodesic",
     text: "A 2,004 km equatorial track and a two-part export that stops on each side of the dateline." },
   custom: { radius: 25, minimum: 90, model: "regional",
@@ -50,9 +52,12 @@ function selectCase() {
   byId("minimum").value = sample.minimum;
   byId("ignore").checked = false;
   byId("description").textContent = sample.text;
-  if (id === "turnaround") {
-    const link = node("a", "Read the upstream report.");
-    link.href = "https://github.com/tkrajina/gpxpy/issues/327";
+  byId("revision-field").hidden = id !== "bend";
+  byId("revision").value = "proposal";
+  if (id === "turnaround" || id === "bend") {
+    const link = node("a", id === "turnaround" ? "Read the upstream report." : "Read the upstream review.");
+    link.href = id === "turnaround" ? "https://github.com/tkrajina/gpxpy/issues/327"
+                                    : "https://github.com/tkrajina/gpxpy/pull/328#issuecomment-7426938460";
     byId("description").append(" ", link);
   }
   byId("file-fields").hidden = id !== "custom";
@@ -107,7 +112,7 @@ function showGaps(data) {
   if (count > 30) area.append(node("p", "Showing the first 30 of " + count + " gaps. Save the JSON for the full list.", "context"));
 }
 
-function showResult(data) {
+function showResult(data, kept) {
   report = data;
   const decision = data.decision || (data.ok ? "pass" : "fail");
   const threshold = number(data.min_fraction * 100, 4) + "%";
@@ -117,6 +122,8 @@ function showResult(data) {
     indeterminate: "The uncertainty bounds cross " + threshold + ". The result is indeterminate.",
   };
   say(messages[decision], decision);
+  byId("vertices").hidden = !kept;
+  if (kept) byId("vertices").textContent = "The simplifier kept vertices " + kept.join(", ") + " of the four original vertices.";
   byId("pairs").replaceChildren(direction("Original following export", data.first),
                                 direction("Export following original", data.second));
   showGaps(data);
@@ -132,7 +139,8 @@ async function compare() {
     return;
   }
   const job = { case: scenario.value, radius, minimum: byId("minimum").valueAsNumber / 100,
-                geodesic: byId("model").value === "geodesic", ignore: byId("ignore").checked };
+                revision: byId("revision").value, geodesic: byId("model").value === "geodesic",
+                ignore: byId("ignore").checked };
   const instance = worker;
   busy = true;
   reset.hidden = false;
@@ -198,7 +206,7 @@ function start(autoRun) {
       busy = false;
       reset.hidden = true;
       controls();
-      if (data.report) showResult(data.report);
+      if (data.report) showResult(data.report, data.kept);
       else say(data.error, "error");
     };
   } catch { failed(); }
@@ -210,6 +218,7 @@ scenario.addEventListener("change", () => {
   if (scenario.value !== "custom") compare();
   else say("Select two files and compare routes.");
 });
+byId("revision").addEventListener("change", compare);
 byId("settings").addEventListener("input", event => {
   if (event.target === scenario) return;
   clearResult();

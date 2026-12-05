@@ -30,6 +30,16 @@ WHEELS = {
         "289bc2d80f116c988d0a1e763fda22838f83005573ece2bbc6521817b26fb40a",
     ),
 }
+REVIEW_MODULES = {
+    "gpxpy_proposal.py": (
+        "https://raw.githubusercontent.com/tkrajina/gpxpy/211440a53097712ee6ccfaa4d4f052baaaf60421/gpxpy/geo.py",
+        "1d2461b77f2e45bd06aa5e039826beb72ce1a543104cf5fe7ab2a0b71d06087e",
+    ),
+    "gpxpy_correction.py": (
+        "https://raw.githubusercontent.com/topdstearns/gpxpy/f0e2a8d569d5938ce9b377f8d7dd9529a35a7ac6/gpxpy/geo.py",
+        "1ea988d3255ec6e9edbe3d1d649b66943fbdf0f6b466eaae2dbc60bd8230aead",
+    ),
+}
 NOTICES = {
     "Pyodide 314.0.8": (
         "https://raw.githubusercontent.com/pyodide/pyodide/314.0.8/LICENSE",
@@ -87,6 +97,10 @@ def build(output):
             for member in archive.namelist():
                 if Path(member).stem.upper() in {"LICENSE", "NOTICE", "COPYING"}:
                     notices.append(f"{member}\n{spec[0]}\n\n" + archive.read(member).decode("utf-8"))
+    for name, spec in REVIEW_MODULES.items():
+        (runtime / name).write_bytes(download(*spec))
+        notices.append(f"{name} is the unmodified gpxpy geo.py from {spec[0]}.\n"
+                       "See the included gpxpy Apache License 2.0 and NOTICE above.")
     for title, spec in NOTICES.items():
         notices.append(f"{title}\n{spec[0]}\n\n" + download(*spec).decode("utf-8"))
     (output / "notices.txt").write_text("\n\n".join(notices), encoding="utf-8", newline="\n")

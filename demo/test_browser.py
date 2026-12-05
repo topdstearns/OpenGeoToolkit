@@ -74,6 +74,14 @@ def check(url, executable=None, browser_name="chromium", screenshot=None):
         assert abs(turn["first"]["length_m"] - 4341.46) < .01
         assert abs(turn["second"]["length_m"] - 111.32) < .01
         assert abs(turn["first"]["fraction"] - .030248) < .000001
+        scenario.select_option("bend")
+        proposed = report(page, "fail")
+        assert abs(proposed["first"]["fraction"] - .81916249) < .000001
+        assert "1, 4" in page.locator("#vertices").inner_text()
+        page.locator("#revision").select_option("correction")
+        corrected = report(page, "pass")
+        assert corrected["first"]["fraction"] == corrected["second"]["fraction"] == 1
+        assert "1, 2, 4" in page.locator("#vertices").inner_text()
         scenario.select_option("dateline")
         globe = report(page, "fail")
         assert globe["schema"] == "opengeotoolkit/geodesic-coverage-v1"

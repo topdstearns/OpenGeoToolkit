@@ -7,8 +7,10 @@ async function readAsset(path) {
 }
 
 const wheels = ["engine.whl", "geodesy.whl", "gpxpy.whl"];
+const revisions = ["gpxpy_proposal.py", "gpxpy_correction.py"];
 const examples = ["straight-1km.gpx", "recording-gap.geojson", "dateline-track.gpx", "dateline-gap.geojson"];
-const assets = [...wheels.map(name => "runtime/" + name), ...examples.map(name => "examples/" + name), "compare.py"];
+const assets = [...[...wheels, ...revisions].map(name => "runtime/" + name),
+                ...examples.map(name => "examples/" + name), "compare.py"];
 
 async function start() {
   const [py, files] = await Promise.all([
@@ -32,7 +34,7 @@ from compare import run_case`);
         paths.push(path);
         py.FS.writeFile(path, new Uint8Array(file.bytes));
       }
-      const result = compare(data.case, paths[0] || "", paths[1] || "", data.radius, data.minimum,
+      const result = compare(data.case, data.revision, paths[0] || "", paths[1] || "", data.radius, data.minimum,
                              data.geodesic, data.ignore);
       self.postMessage(JSON.parse(result));
     } catch {
