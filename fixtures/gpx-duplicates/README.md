@@ -64,3 +64,21 @@ python -m benchmarks.gpx.check_simplification --check
 ```
 
 Omit `--check` to run the comparison with another installed gpxpy version.
+
+### A four-point check for competing excursions
+
+On a 500 m synthetic track, one point is 12.3 m to the side of the baseline and another overshoots its end by 7.8 m. At a 10 m tolerance, the side excursion should survive. We rotated this track eight ways at seven latitudes from 75° south to 75° north and three longitudes, including both sides of the dateline. GEOS simplifies the original metre coordinates. PROJ transforms the same vertices to WGS84 for gpxpy. The check compares retained vertices and measures the Hausdorff distance in the original metre coordinates.
+
+| gpxpy version tested | Reported turnaround retained by the published gpxsimplify command | Cases with different vertices from GEOS, out of 168 | Largest distance on those synthetic tracks |
+| --- | --- | ---: | ---: |
+| PyPI 1.6.2 | No | 0 | 7.8 m |
+| [Upstream proposal at 211440a](https://github.com/tkrajina/gpxpy/pull/328/commits/211440a53097712ee6ccfaa4d4f052baaaf60421) | Yes | 32 | 12.3 m |
+| [Tested correction at f0e2a8d](https://github.com/topdstearns/gpxpy/commit/f0e2a8d569d5938ce9b377f8d7dd9529a35a7ac6) | Yes | 0 | 7.8 m |
+
+Run the check from this repository with gpxpy, pyproj and Shapely installed. To evaluate a specific gpxpy revision, put its checkout on `PYTHONPATH`. The command prints all mismatching cases. Add `--check` to require matching vertices and a maximum distance of 10 m.
+
+```sh
+python -m benchmarks.gpx.check_simplification_frames
+```
+
+The turnaround column uses the released `gpxsimplify -d 10` command on the three public example points. The 168 cases exercise one short track shape under different orientations and map positions. [Published command](https://pypi.org/project/gpx-cmd-tools/0.0.1/) · [Four-point upstream review](https://github.com/tkrajina/gpxpy/pull/328#issuecomment-7426938460)

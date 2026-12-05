@@ -68,3 +68,4 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: gpxpy==1.6.2
           python -m benchmarks.gpx.check_simplification --check
+          python -m benchmarks.gpx.check_simplification_frames --check
