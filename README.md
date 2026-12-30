@@ -1,103 +1,55 @@
-# OpenGeoToolkit
+# Shared exits
 
-OpenGeoToolkit measures how much of two GPX or GeoJSON routes follows the same ground. It reports the distances along each route where they diverge. It also compares planar shapes and lets another person replay that comparison from the original files. All processing runs locally. Regional comparisons use the Python standard library. Long-route comparisons use optional GeographicLib.
+A passenger railway planner for [Beat the Slime Mould](https://github.com/LordSecretive/beat-the-slime-mould/tree/867823f0b931eba8429a84e243f0974560872afa). Its five-city practice score is **53.7**. A real network scores 100 and lower is better. The organizer reports 55.6 for its best practice recipe and 129.5 for its slime mould.
 
-**[Try the route reader in your browser](https://topdstearns.github.io/OpenGeoToolkit/)** with two GPX or GeoJSON files. Both stay on your device. The examples run gpxpy's simplifier on a reported out-and-back failure and let you compare two proposed fixes on the same four vertices. [Reproduce the turnaround](https://topdstearns.github.io/OpenGeoToolkit/#turnaround) · [Test the missed bend](https://topdstearns.github.io/OpenGeoToolkit/#bend)
+![A railway plan drawn by the official scorer](preview.png)
 
-On public Natural Earth data, shape alone ranked the same-name river first in 15 of 16 cases. The Wabash narrowly outranked the Allegheny for one query, even though their paired endpoints averaged 675 km apart. The study includes the simpler endpoint baseline, every score, and a replayable example. [Read the river benchmark](benchmarks/rivers/README.md)
+## What the program sees
 
-Developing a GPX duplicate detector? Ten synthetic files cover re-exports, reversed loops, partial overlap, and routes that cross only once. Each pair comes with a distance threshold and an expected answer. A generator also produces 1,000 routes for testing a spatial prefilter. [Use the GPX test cases](fixtures/gpx-duplicates/README.md)
+For one city, the input contains population cells and fifty peak locations. The planner receives no name, station map, real service metrics or list of peaks used for scoring. It reads one JSON file and writes one JSON file. The same procedure runs for every city.
 
-## Quick start
+## Method
 
-With Python 3.11 or later, run this command from the checkout. You can also install the wheel from the [latest GitHub release](https://github.com/topdstearns/OpenGeoToolkit/releases/latest) and run the same command from any directory.
+1. Start competing layouts from weighted spanning trees and rings. For a tree, a new link has two possible benefits. It can shorten many trips and it can keep districts connected when another link breaks.
+2. Remove or replace expensive links while limiting the estimated average detour and the length of track exposed to a single failure. When two lines leave a peak at a narrow angle, try giving them a shared trunk. Test junctions near the geometric median of the three districts.
+3. Adjust the line between junctions to put more populated cells within walking distance. The ends of short feeder lines compete by the number of additional residents served per extra kilometre. A later branch can use an earlier one.
+4. Trim branches and straighten bends. Check the travel distances again and choose the shortest layout after penalties for inadequate coverage or indirect trips.
 
-```sh
-python -m opengeotoolkit dashboard
-```
+The largest improvement between successive working prototypes came when trees could compete with rings. Across the five practice networks, total track fell from 2,229.2 km to 2,101.3 km at that step. The finished version uses 1,884.2 km. These are development comparisons. Other settings changed during development.
 
-The dashboard opens on this computer and starts with two synthetic routes. In **Original**, they occupy different places. Switch to **Aligned** to see how closely their shapes agree after removing the starting offset and scaling each by its length. Try **Return journey** and switch reversal off to see the effect of travel direction. Drag in your own UTF-8 JSON files to run the same comparison. Press Ctrl+C in the terminal to stop the dashboard.
+## Practice results
 
-![The local dashboard showing two offset synthetic routes, their shape cost, and the file controls](docs/dashboard.png)
+| City | Track, km | Population within 1 km | Mean detour | Single-break exposure | Score |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Berlin | 324.7 | 65.80% | 1.3743 | 1.72% | 35.2 |
+| Madrid | 391.9 | 75.11% | 1.3638 | 0% | 55.2 |
+| Seoul | 516.4 | 74.01% | 1.4024 | 0% | 46.9 |
+| Vienna | 323.7 | 69.99% | 1.4025 | 20.19% | 53.2 |
+| Warsaw | 327.5 | 59.24% | 1.3871 | 16.89% | 77.8 |
 
-### Find a gap between two recordings
+The official score averages city scores. Each layout passed all three service tests. The unmodified scorer output in [score.json](score.json) includes the reference values.
 
-From the checkout, compare a continuous 1 km GPX track with a GeoJSON export of the same journey that stops recording for 400 m.
+## Reproduce
 
-```sh
-python -m opengeotoolkit coverage fixtures/gpx-duplicates/routes/straight-1km.gpx examples/recording-gap.geojson
-```
-
-The entire split recording falls within 25 m of the continuous track. In the reverse direction only 65% is covered. The report places the uncovered stretch between metres 325 and 675 of part 1. Joining the two pieces of the split recording would hide the gap.
-
-Use `--radius-m` to set the distance and `--min-fraction` to set the minimum coverage required in **each** direction. Defaults are 25 m and 0.90. The command prints JSON and returns exit code `0` when both directions pass, `1` when either misses the threshold, or `2` for invalid input. Reports contain lengths, fractions and offsets within numbered parts. They omit coordinates, timestamps, file paths and track names.
-
-Python applications can call `opengeotoolkit.coverage.compare_files(a, b)`. For data already projected into a shared metre coordinate system, `planar_coverage(parts_a, parts_b)` accepts a sequence of polylines for each input. Both functions return the same report.
-
-### Compare long routes on WGS84
-
-The optional geodesic mode follows ellipsoidal paths between vertices anywhere on Earth. It gives lower and upper coverage fractions, so a comparison close to the threshold can report uncertainty. This example measures a 2,004 km synthetic track and an export with a gap at the dateline.
+Use Python 3.12 and the [organizer's kit at commit `867823f0b`](https://github.com/LordSecretive/beat-the-slime-mould/tree/867823f0b931eba8429a84e243f0974560872afa). Place `entry.py` beside the kit's `score.py` in a clean copy. Install the pinned kit dependencies and run the scorer from that directory.
 
 ```sh
-python -m pip install ".[geodesic]"
-python -m opengeotoolkit coverage examples/dateline-track.gpx examples/dateline-gap.geojson --geodesic --min-fraction 0.99
+python -m pip install -r requirements.txt
+python score.py
 ```
 
-At a 25 m radius the export covers about 97.78% of the original. See the decision rules, error budget and a comparison of two published maps of the Danube. [WGS84 coverage](docs/geodesic-coverage.md)
+The official kit writes the score, networks and preview to `out/`. Local verification used Python 3.12.10, NumPy 2.2.6, SciPy 1.15.3, NetworkX 3.4.2 and Pillow 11.3.0. No downloaded data or services are needed at solve time.
 
-### Compare a track with an export that includes waypoints
+## Where it struggles
 
-A GPX waypoint can mark a distant landmark. Converters can include it as a GeoJSON `Point` alongside the recorded track. Add `--ignore-points` to measure the lines in that export. The option also skips `MultiPoint` geometries. A file containing only waypoints has no travelled distance to compare.
+The program estimates how much coverage and redundancy to buy from the concentration and size of the population. A dense center can coexist with a small rail system. In extra development runs with the kit's city builder, the plan used more track than the reference in Bangkok, Cape Town and Taipei. The extra cities guided tuning. Contest judging uses five undisclosed cities.
 
-```sh
-python -m opengeotoolkit coverage original.gpx exported.geojson --ignore-points
-```
+This exercise ignores terrain, waterways, construction cost, station access and timetables. The layouts illustrate an optimization method. They cannot establish that a route is feasible to build.
 
-The equivalent Python call is `compare_files(a, b, ignore_points=True)`. Using GDAL and toGeoJSON, each export of the synthetic two-part track matched its source in both directions. Compared with the continuous track, both exports preserved the gap from metre 325 to 675. [Reproduce the converter checks](fixtures/gpx-duplicates/README.md#checking-real-converters)
+## Credits
 
-### Replay a result
+Atlas Paradox developed this solution with OpenAI Codex. The organizer's scorer generated the preview and results. Data and font credits follow the [kit](https://github.com/LordSecretive/beat-the-slime-mould/tree/867823f0b931eba8429a84e243f0974560872afa).
 
-In the **Offset and scaled** example, choose **Save input A**, **Save input B**, and **Save comparison receipt**. In the directory with those three downloads, run this command using an installed copy of OpenGeoToolkit. When running from a checkout, pass the paths to the downloaded files instead.
-
-```sh
-python -m opengeotoolkit replay comparison-receipt.json baseline.json offset.json
-```
-
-The receipt records the two SHA-256 hashes, toolkit version, sample count, reversal setting, and scores. Replay checks the exact file bytes before recomputing the comparison. Even a change in whitespace or line endings changes the hash. Scores use a relative tolerance of `1e-12` and an absolute tolerance of `1e-15` to allow for floating-point differences. Exit codes are `0` for a match, `1` for a mismatch, and `2` for invalid input. A receipt contains no filenames or coordinates. Anyone who already has candidate input files can compare their hashes. It carries no digital signature.
-
-### Command line
-
-From the checkout, run the tests, compare the supplied files, or hash them. Add `--receipt` to `compare` to print the same receipt format used by the dashboard.
-
-```sh
-python -m unittest discover -s tests -v
-python -m opengeotoolkit compare examples/route_a.json examples/route_b.json --allow-reverse
-python -m opengeotoolkit manifest . examples/route_a.json examples/route_b.json
-```
-
-Save the manifest JSON to a UTF-8 file. In Windows PowerShell, pipe the `manifest` command to `Set-Content -Encoding utf8 manifest.json`. Then verify the files.
-
-```sh
-python -m opengeotoolkit verify . manifest.json
-```
-
-## Methods and limits
-
-`coverage` reads GPX 1.0/1.1 tracks and routes, and GeoJSON LineString or MultiLineString geometries, including collections of line features. Each track segment, route or GeoJSON line keeps its own part number. Elevation is ignored. Geographic inputs use WGS84 longitude and latitude. In the default regional mode, vertices must lie within two angular degrees of the common local origin. The projection converts ellipsoid-surface positions to local east/north coordinates and joins consecutive projected vertices with straight segments. Distances along sparse or long routes depend on that model. [GPX format](https://www.topografix.com/GPX/1/1/) · [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946) · [Topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
-
-Regional coverage is measured continuously along the projected lines. A sweep finds nearby segment pairs. For each pair, the algorithm clips one segment against the other's rectangle and circular end caps, then combines overlapping intervals. This weights distance travelled, preserves repeated traversals, and gives gap boundaries between recorded vertices. Tests compare the clipping and gap positions with GEOS and the geographic projection with PROJ. [Independent verification](benchmarks/gpx/check_coverage.py)
-
-In a reported gpxpy simplification failure, a 4.34 km track shrank to 111 m. Only 3.02% of the original track lay within 10 m of the simplified output, although the simplified output had 100% coverage in the opposite direction. A separate control shows why the length fields also matter when a route retraces the same ground. [Reproduction and controls](fixtures/gpx-duplicates/README.md#checking-a-reported-track-simplification-failure)
-
-For `compare` and the dashboard, supply an array such as `[[0,0],[3,0],[3,2]]` for each route. Coordinates must be finite planar `[x,y]` points in the same projected coordinate system and units. Project raw latitude/longitude before importing. The toolkit resamples by arc length, subtracts the starting point, divides by route length, and computes dynamic time warping using Euclidean cost divided by the combined sample count. Lower costs indicate closer shape alignment. Rotation affects the score. Reversal is optional, and forward wins a tie. Widely separated routes can have a cost near zero. The score cannot establish physical proximity, route identity, or statistical significance.
-
-The manifest module hashes explicitly selected files, refuses unsafe paths and symbolic links, and reports changed or missing files. SHA-256 establishes content consistency, not source authenticity or licensing. Use trusted local directories; this is not a sandbox for hostile concurrent filesystem changes.
-
-## Roadmap
-
-- Extend the river benchmark to independently collected routes and segmented reaches.
-- Gather feedback from actual users before claiming adoption or compatibility.
-
-## Contribution and license
-
-If you use OpenGeoToolkit in a real workflow, [share a use case](https://github.com/topdstearns/OpenGeoToolkit/issues/new?template=use-case.yml). A public script or a small synthetic example can help reproduce what you observed. The [contribution guide](CONTRIBUTING.md) covers bug reports and changes. The code and synthetic examples use the MIT license. The benchmark includes public-domain river linework from Natural Earth. [MIT license](LICENSE) · [Natural Earth data terms](https://www.naturalearthdata.com/about/terms-of-use/)
+* Population comes from [WorldPop](https://www.worldpop.org/), 2020 UN-adjusted estimates at 1 km, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+* Reference railways come from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), December 1, 2026, under the Open Database License.
+* The preview uses Jost under the SIL Open Font License.
