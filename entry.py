@@ -987,6 +987,303 @@ def short_forks(m, graph):
     return encode(pos,sorted(links),m.n)
 
 
+def costs(m,g):
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.sparse import coo_matrix
+    import networkx as nx
+    P=np.asarray(g["nodes"])
+    edges=np.asarray(g["links"],dtype=np.int64)
+    a,b=edges.T
+    w=np.linalg.norm(P[a]-P[b],axis=1)
+    n=len(P)
+    d=dijkstra(coo_matrix((w,(a,b)),shape=(n,n)).tocsr(),indices=np.arange(m.n),directed=False)[:,:m.n]
+    pairs=np.triu_indices(m.n,1)
+    hops=d[pairs]/m.D[pairs]
+    graph=nx.Graph();graph.add_edges_from(edges)
+    peaks=set(range(m.n))
+    exposed=0.
+    for i,j in list(nx.bridges(graph)):
+        graph.remove_edge(i,j)
+        s=nx.node_connected_component(graph,i)
+        if 0<len(peaks & s)<m.n:
+            exposed+=math.dist(P[i],P[j])
+        graph.add_edge(i,j)
+    return w.sum(),hops,exposed/max(.001,w.sum())
+
+
+@njit
+def thread_path(points,edges,initial,towns,homes,radius,iterations,load,span):
+    # Primal-dual shortest network with one constrained visit to each residential disk.
+    # The edge incidence matrix normalized by vertex degrees has norm at most sqrt(2).
+    n=len(points)
+    steps=np.zeros(n)
+    flux=np.zeros_like(points)
+    y=np.zeros((len(edges),2))
+    x=points.copy()
+    extra=x.copy()
+    for i,j in edges:
+        steps[i]+=1.
+        steps[j]+=1.
+    fork=steps>=3.
+    for j in range(n):
+        steps[j]=.75/max(1.,steps[j])
+    rr=radius*radius
+    for it in range(iterations):
+        flux[:]=0.
+        for e in range(len(edges)):
+            i=edges[e,0]
+            j=edges[e,1]
+            dx=y[e,0]+.64*(extra[j,0]-extra[i,0])
+            dy=y[e,1]+.64*(extra[j,1]-extra[i,1])
+            mag=dx*dx+dy*dy
+            if mag>load[e]*load[e]:
+                factor=load[e]/math.sqrt(mag)
+                dx*=factor
+                dy*=factor
+            y[e,0]=dx
+            y[e,1]=dy
+            flux[i,0]+=dx
+            flux[i,1]+=dy
+            flux[j,0]-=dx
+            flux[j,1]-=dy
+        for i in range(towns,n):
+            u=x[i,0]+steps[i]*flux[i,0]
+            v=x[i,1]+steps[i]*flux[i,1]
+            if i<initial and fork[i]:
+                dx=u-points[i,0]
+                dy=v-points[i,1]
+                if dx*dx+dy*dy>span**2:
+                    factor=span/math.sqrt(dx*dx+dy*dy)
+                    u=points[i,0]+factor*dx
+                    v=points[i,1]+factor*dy
+            if i>=initial:
+                a=homes[i-initial,0]
+                b=homes[i-initial,1]
+                dx=u-a
+                dy=v-b
+                mag=dx*dx+dy*dy
+                if mag>rr:
+                    factor=radius/math.sqrt(mag)
+                    u=a+factor*dx
+                    v=b+factor*dy
+            u=min(30.,max(-30.,u))
+            v=min(30.,max(-30.,v))
+            extra[i,0]=2*u-x[i,0]
+            extra[i,1]=2*v-x[i,1]
+            x[i,0]=u
+            x[i,1]=v
+    return x
+
+@njit
+def match_disks(points,edges,homes,radius):
+    # Give the nearest segment responsibility for a served cell, and remember the order.
+    best=np.full(len(homes),radius**2)
+    owner=np.full(len(homes),-1,dtype=np.int64)
+    along=np.zeros(len(homes))
+    for e in range(len(edges)):
+        i=edges[e,0]
+        j=edges[e,1]
+        ax=points[i,0]
+        ay=points[i,1]
+        dx=points[j,0]-ax
+        dy=points[j,1]-ay
+        size=dx*dx+dy*dy
+        if size<1.e-20:continue
+        for k in range(len(homes)):
+            u=homes[k,0]-ax
+            v=homes[k,1]-ay
+            t=min(1.,max(0.,(u*dx+v*dy)/size))
+            dist=(u-t*dx)**2+(v-t*dy)**2
+            if dist<=best[k]:
+                best[k]=dist
+                owner[k]=e
+                along[k]=t
+    return owner,along
+
+def loads(m,p,edges):
+    from scipy.sparse.csgraph import dijkstra as dj
+    from scipy.sparse import coo_matrix
+    import networkx as nx
+    wt=np.linalg.norm(p[edges[:,0]]-p[edges[:,1]],axis=1)
+    s=coo_matrix((wt,(edges[:,0],edges[:,1])),shape=(len(p),len(p))).tocsr()
+    ids=np.arange(m.n)
+    dist,pr=dj(s,indices=ids,directed=False,return_predecessors=True)
+    index={(a,b):i for i,(a,b) in enumerate(edges)}
+    cost=np.zeros(len(edges))
+    for i in ids:
+        for j in range(i):
+            last=j
+            share=2*wt.sum()/max(1,m.n*(m.n-1))/m.D[i,j]
+            while last!=i:
+                k=pr[i,last]
+                cost[index[min(k,last),max(k,last)]]+=share
+                last=k
+    graph=nx.Graph()
+    graph.add_edges_from(edges)
+    income=np.zeros(len(edges))
+    for x,y in nx.bridges(graph):
+        e=index[min(x,y),max(x,y)]
+        if cost[e]>0:income[e]=1.
+    return cost,income
+
+def corridor(m,g,distfee,bridgefee,span):
+    a=np.asarray(g['nodes'],dtype=np.float64)
+    links=np.asarray(sorted(tuple(sorted(pair)) for pair in g['links']),dtype=np.int64)
+    owner,along=match_disks(a,links,m.X,.99952)
+    taken=np.nonzero(owner>=0)[0]
+    taken=taken[np.lexsort((along[taken],owner[taken]))]
+    picks=owner[taken]
+    pt0,pt1=links[picks].T
+    anchors=a[pt0]+(a[pt1]-a[pt0])*along[taken,None]
+    points=np.vstack((a,anchors))
+    sequence=[]
+    flows,bridge=loads(m,a,links)
+    price=1.+flows*distfee+bridge*bridgefee
+    pos=0
+    for e,(u,v) in enumerate(links):
+        q=u
+        while pos<len(taken) and picks[pos]==e:
+            sequence.append((q,len(a)+pos))
+            q=len(a)+pos
+            pos+=1
+        sequence.append((q,v))
+    edges=np.asarray(sequence,dtype=np.int64)
+    load=np.repeat(price,1+np.bincount(picks,minlength=len(links)))
+    x=thread_path(points,edges,len(a),m.n,np.ascontiguousarray(m.X[taken]),.99953,1120,load,span)
+    # Contract only bends so close together that no walking distance can grow appreciably.
+    keep=[int(i) for i in range(len(x))]
+    def root(v):
+        while v!=keep[v]:
+            keep[v]=keep[keep[v]]
+            v=keep[v]
+        return v
+    for i,j in edges:
+        p,q=root(i),root(j)
+        if p>q:p,q=q,p
+        if q>=m.n and math.dist(x[p],x[q])<=.000025:keep[q]=p
+    order=[i for i in range(len(x)) if root(i)==i]
+    ix={v:i for i,v in enumerate(order)}
+    pairs=sorted({tuple(sorted((ix[root(i)],ix[root(j)])))for i,j in edges if root(i)!=root(j)})
+    prop=encode(x[order],pairs,m.n)
+    if len(order)>=60000 or len(pairs)>=60000:return g
+    return prop
+
+
+def replenish(m,g,share,extra,loss):
+    # Rank bends and branch tips by the km saved per person displaced.
+    # Include the straight replacement before pricing any potential loss.
+    pos=list(np.asarray(g['nodes'],dtype=float))
+    links={tuple(sorted(e)) for e in g['links']}
+    adj=[set() for _ in pos]
+    tags={}
+    hit=np.zeros(len(m.X),dtype=int)
+    for a,b in sorted(links):
+        adj[a].add(b);adj[b].add(a)
+        ids=segment_hits(m.X,pos[a],pos[b])
+        tags[a,b]=ids;hit[ids]+=1
+    start=m.W[hit>0].sum()
+    target=min(start,plan(m)[0]+.00004)
+    budget=target-loss
+    served=start
+    dist=lambda a,b:math.dist(pos[a],pos[b])
+    val=sum(dist(a,b) for a,b in sorted(links))
+    for _ in range(4):
+        candidates=[]
+        for i in range(m.n,len(pos)):
+            if len(adj[i]) not in (1,2):continue
+            a=min(adj[i]);b=max(adj[i])
+            if a!=b and (a,b) in links:continue
+            saved=dist(a,i)+(dist(i,b)-dist(a,b) if a!=b else 0.)
+            if saved<.002:continue
+            inc=[(min(i,u),max(i,u)) for u in sorted(adj[i])]
+            ids=segment_hits(m.X,pos[a],pos[b]) if a!=b else np.empty(0,dtype=int)
+            change=m.W[ids[hit[ids]==0]].sum()
+            for e in inc:hit[tags[e]]-=1
+            hit[ids]+=1
+            for e in inc:
+                t=tags[e]
+                change-=m.W[t[hit[t]==0]].sum()
+                hit[t]+=1
+            hit[ids]-=1
+            cost=saved+change*share*val
+            if cost>1.e-6:candidates.append((-cost,i,a,b,inc,ids))
+        ran=False
+        for _,i,a,b,inc,ids in sorted(candidates):
+            if not all(e in links for e in inc) or (a,b) in links:continue
+            saved=dist(a,i)+(dist(i,b)-dist(a,b) if a!=b else 0.)
+            change=m.W[ids[hit[ids]==0]].sum()
+            for e in inc:hit[tags[e]]-=1
+            hit[ids]+=1
+            for e in inc:
+                t=tags[e]
+                change-=m.W[t[hit[t]==0]].sum()
+                hit[t]+=1
+            hit[ids]-=1
+            if saved+change*share*val<=1.e-6 or served+change<budget:continue
+            for e in inc:
+                links.remove(e);hit[tags[e]]-=1
+            adj[a].discard(i);adj[b].discard(i);adj[i].clear()
+            if a!=b:
+                adj[a].add(b);adj[b].add(a);links.add((a,b));tags[a,b]=ids;hit[ids]+=1
+            served+=change;ran=True
+        if not ran:break
+    # Remove unused vertices and place the spare track back where it helps most.
+    order=sorted({i for edge in links for i in edge})
+    ix={i:j for j,i in enumerate(order)}
+    net=Layout(m,[]);net.nodes=[pos[i] for i in order]
+    for a,b in sorted(links):
+        u,v=ix[a],ix[b]
+        net.add(u,v,(u,v))
+        net.room[u,v]=extra*dist(a,b)
+    if abs(net.reach-served)>1.e-9:return g
+    net.densify(target,[.065,.036,.019,.01,.005,.0025,.0015])
+    net.spurs(target)
+    if net.reach+1.e-10<target:return g
+    return finish(m,net.as_net(),slack=.003,exchange=True)
+
+
+
+def surplus(m,g,slack,threshold):
+    net=Layout(m,[])
+    net.nodes=list(np.asarray(g['nodes'],dtype=float))
+    for a,b in sorted(g['links']):
+        net.add(a,b,(a,b))
+        net.room[a,b]=slack*math.dist(net.nodes[a],net.nodes[b])
+    net.densify(net.reach+.042,[threshold*3.8,threshold*2.,threshold])
+    return net.as_net()
+
+
+
+def sharing(m,g):
+    length,t,r=costs(m,g)
+    best=g
+    top=length
+    fork=g
+    # Compare the best plan with an alternative that trades long spurs for
+    # short changes of alignment. Let easing of the bends pay for any detour.
+    for turn in range(2):
+        pool=[fork]
+        for bend,minimum,value,debt in [(.085,.00120,0.,0.),(.042,.0018,1.5,.014),(.11,.00077,.90,.031)]:
+            net=surplus(m,fork,bend,minimum)
+            graph=replenish(m,net,value,bend,debt)
+            trial=finish(m,short_forks(m,graph),.003,True)
+            k,h,cut=costs(m,trial)
+            if k<length+.012 and cut<=r+.007 and np.mean(h-t)<.014 and np.quantile(h-t,.90)<.055:
+                pool.append(trial)
+        prev=fork
+        for idx,plan0 in enumerate(pool):
+            if idx==0 and turn:continue
+            for x,y,span in [(.28,.25,.56),(.55,.21,.45),(.6,.6,.30),(.32,.18,.17),(.45,.16,.053)]:
+                alt=corridor(m,plan0,x,y,span)
+                trial,u,h=costs(m,alt)
+                if trial<top-.01 and np.mean(u-t)<.0035 and np.quantile(u-t,.90)<.021 and h<r+.0039:
+                    best=alt
+                    top=trial
+                    fork=plan0
+        if prev is fork:break
+    return best
+
+
 def design(raw):
     m=City(raw)
     if m.n<3:
@@ -1014,7 +1311,8 @@ def design(raw):
         if value<best:
             winner=net
             best=value
-    return finish(m,short_forks(m,finish(m,winner.as_net())),slack=.003,exchange=True)
+    layout=finish(m,short_forks(m,finish(m,winner.as_net())),slack=.003,exchange=True)
+    return sharing(m,layout)
 
 
 if __name__=='__main__':
