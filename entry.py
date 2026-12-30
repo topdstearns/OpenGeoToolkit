@@ -1,806 +1,1024 @@
-"""Passenger rail sketch for the public Beat the Slime Mould benchmark.
-
-Start with either a ring or a tree. Cross-town links straighten trips and
-protect critical segments. Gentle bends bring busy blocks inside walking
-distance, then small branch lines fill remaining coverage gaps.
-Only the supplied population and peak coordinates are used.
-"""
-
+"""Linecraft. A population-only sketch of connected passenger rail lines."""
 import json
+import math
 import sys
 import os
 
-# A city is small. Keep linear algebra single threaded and deterministic
-# even when the caller usually gives these libraries a larger thread pool.
-for variable in (
-    "OPENBLAS_NUM_THREADS",
-    "OMP_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLIS_NUM_THREADS",
-):
-    os.environ[variable] = "1"
+for thread_env in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS"):
+    os.environ[thread_env] = "1"
 
 import numpy as np
-from scipy.spatial.distance import cdist
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 from scipy.sparse.csgraph import floyd_warshall
 
-RADIUS = 0.999
-INF = 1.0e8
+# With 50 m samples along a line, a point slightly inside 1 km is reliably reached.
+REACH = 0.9990
+D2 = REACH * REACH
 
 
-def norm(x):
-    return np.sqrt(np.sum(x * x, axis=-1))
+def segment_hits(xy, start, end):
+    """Indices of the grid cells in the capsule around a single segment."""
+    dx, dy = end - start
+    r = max(1e-15, dx * dx + dy * dy)
+    x = xy[:, 0] - start[0]
+    y = xy[:, 1] - start[1]
+    u = np.clip((x * dx + y * dy) / r, 0., 1.)
+    return np.flatnonzero((x - u * dx)**2 + (y - u * dy)**2 <= D2)
 
 
-def pair(i, j):
-    return (i, j) if i < j else (j, i)
-
-
-def corridor(q, a, b):
-    """Which centers lie within walk distance along each segment?"""
-    x = q[..., 0] - a[..., 0]
-    y = q[..., 1] - a[..., 1]
-    dx = b[..., 0] - a[..., 0]
-    dy = b[..., 1] - a[..., 1]
-    t = np.clip((dx * x + dy * y) / np.maximum(1e-18, dx * dx + dy * dy), 0.0, 1.0)
-    return (x - dx * t) ** 2 + (y - dy * t) ** 2 <= RADIUS**2
-
-
-def circuit(d, seed):
-    """Cheapest insertion with alternating start points, then 2-opt."""
-    n = len(d)
-    unused = np.ones(n, dtype=bool)
-    loop = np.array([seed % n])
-    unused[loop] = False
-    for k in range(n - 1):
-        rem = np.flatnonzero(unused)
-        nxt = np.roll(loop, -1)
-        nearer = d[rem[:, None], loop]
-        extra = nearer + d[rem[:, None], nxt] - d[loop, nxt]
-        if seed % 3 == 0:
-            i = np.argmax(nearer.min(axis=1))
-            j = np.argmin(extra[i])
-        elif seed % 3 == 1 and k > 0:
-            regret = np.sort(extra, axis=1)
-            i = np.argmax(regret[:, 1] - regret[:, 0])
-            j = np.argmin(extra[i])
-        else:
-            i, j = divmod(int(np.argmin(extra)), len(loop))
-        loop = np.insert(loop, j + 1, rem[i])
-        unused[rem[i]] = False
-    for _ in range(3 * n):
-        nxt = np.roll(loop, -1)
-        lengths = d[loop, nxt]
-        change = d[loop[:, None], loop] + d[nxt[:, None], nxt] - lengths[:, None] - lengths
-        i, j = divmod(int(np.argmin(np.triu(change, 2))), n)
-        if j < i + 2 or change[i, j] >= -1e-7:
+def ring(cost, root):
+    """Nearest-neighbour loop with ordinary 2-opt cleanup."""
+    n = len(cost)
+    left = np.ones(n, dtype=bool)
+    tour = [int(root)]
+    left[root] = False
+    while len(tour) < n:
+        p = int(np.argmin(np.where(left, cost[tour[-1]], np.inf)))
+        left[p] = False
+        tour.append(p)
+    i, j = np.triu_indices(n, 2)
+    p = np.asarray(tour)
+    for _ in range(n * 3):
+        q = np.roll(p, -1)
+        gain = cost[p[i],q[i]] + cost[p[j],q[j]] - cost[p[i],p[j]] - cost[q[i],q[j]]
+        best = np.argmax(gain)
+        if gain[best] < 1.e-8:
             break
-        loop[i + 1 : j + 1] = loop[i + 1 : j + 1][::-1]
-    return sorted(pair(int(a), int(b)) for a, b in zip(loop, np.roll(loop, -1)))
+        a,b = i[best]+1, j[best]+1
+        p[a:b] = p[a:b][::-1]
+    return sorted((min(int(a),int(b)),max(int(a),int(b))) for a,b in zip(p,np.roll(p,1)))
 
 
-class Atlas:
-    def __init__(self, city):
-        self.xy = xy = np.asarray(city["peaks"], float)
-        self.n = n = len(xy)
-        data = np.asarray(city["people"], float)
-        self.millions = data[:, 2].sum() / 1e6
-        self.q = data[:, :2]
-        self.pop = pop = data[:, 2] / data[:, 2].sum()
-        self.tree = cKDTree(self.q)
-        self.D = D = cdist(xy, xy)
-        self.ii, self.jj = np.triu_indices(n, 1)
-        self.od = D[self.ii, self.jj]
-        radial = norm(xy)
-        weights = 1.5 - 0.65 * radial / max(10.0, radial.max()) - 0.4 * np.arange(n) / n
-        weights = weights[self.ii] * weights[self.jj]
-        self.avg = (0.4 / len(weights) + 0.6 * weights / weights.sum()) / self.od
-        self.hub0 = np.zeros(len(pop), bool)
-        for z in xy:
-            self.hub0[self.tree.query_ball_point(z, RADIUS)] = True
-        self.hits = {}
-        self.bonus = np.zeros_like(D)
-        for i, j in zip(self.ii, self.jj):
-            i, j = int(i), int(j)
-            if D[i, j] > 18:
+def directness(c, paths):
+    n = len(c)
+    i,j = np.triu_indices(n, 1)
+    return float(np.mean(paths[i,j]/c[i,j]))
+
+
+class City:
+    def __init__(self, raw):
+        self.P = np.array(raw['peaks'],dtype=float)
+        people = np.asarray(raw['people'],dtype=float)
+        self.X = np.ascontiguousarray(people[:,:2])
+        self.mass = float(people[:,2].sum()) / 1e6
+        self.W = people[:,2]/people[:,2].sum()
+        self.tree = cKDTree(self.X)
+        self.D = cdist(self.P,self.P)
+        self.n = len(self.P)
+        self.nearest = cKDTree(self.P).query(self.X)[0]
+        self.radius = np.linalg.norm(self.X,axis=1)
+        self.memo = {}
+
+    def covers(self,a,b):
+        k = min(a,b),max(a,b)
+        if k not in self.memo:
+            self.memo[k] = segment_hits(self.X,self.P[a],self.P[b])
+        return self.memo[k]
+
+    def loops(self, count):
+        unique = {}
+        for r in range(self.n):
+            edges=ring(self.D,r)
+            key=tuple(edges)
+            if key in unique:
                 continue
-            ids = self.local(xy[i], xy[j], 1.02)
-            riders = ids[corridor(self.q[ids], xy[i], xy[j]) & ~self.hub0[ids]]
-            self.hits[i, j] = riders
-            self.bonus[i, j] = self.bonus[j, i] = pop[riders].sum()
+            covered=np.unique(np.concatenate([self.covers(a,b) for a,b in edges]))
+            length=sum(self.D[a,b] for a,b in edges)
+            cost=length*(1-.37*self.W[covered].sum())
+            unique[key]=cost
+        return sorted(unique,key=unique.get)[:count]
 
-    def local(self, a, b, width):
-        at = self.tree.query_ball_point((a + b) * 0.5, 0.5 * norm(a - b) + width)
-        return np.array(sorted(at), dtype=np.int32)
-
-    def cover(self, edges):
-        added = self.hub0.copy()
-        for e in edges:
-            if e in self.hits:
-                added[self.hits[e]] = True
-            else:
-                added |= corridor(self.q, self.xy[e[0]], self.xy[e[1]])
-        return added
-
-    def distances(self, edges):
-        graph = np.full_like(self.D, np.inf)
-        i, j = np.array(edges).T
-        graph[i, j] = graph[j, i] = self.D[i, j]
-        return floyd_warshall(graph, directed=False)
-
-    def metric(self, d):
-        return float(d[self.ii, self.jj] @ self.avg)
-
-    def improve(self, edges, limit):
-        d = self.distances(edges)
-        D = self.D
-        A, B = self.ii, self.jj
-        for _ in range(35):
-            if self.metric(d) <= limit:
+    def main_lines(self, loop, target=1.317):
+        """Insert chords which save the most passenger detour per km built."""
+        links = list(loop)
+        n=len(self.P)
+        g=np.zeros((n,n))
+        served=self.nearest<=REACH
+        for u,v in links:
+            g[u,v]=g[v,u]=self.D[u,v]
+            served[self.covers(u,v)]=True
+        dist=floyd_warshall(g,directed=False)
+        a,b=np.triu_indices(n,1)
+        pair_weight=1/np.maximum(self.D[a,b],1e-4)
+        for _ in range(n):
+            detour=float(np.mean(dist[a,b]*pair_weight))
+            if detour<=target:
                 break
-            before = d[A, B]
-            improvement = before - self.od
-            score = improvement / (self.od + 1) ** 1.27
-            batch = np.argsort(-score, kind="stable")[:124]
-            batch = batch[score[batch] > 0.04]
-            if not len(batch):
+            candidates=np.where(dist[a,b]>self.D[a,b]*1.24)[0]
+            if not len(candidates):
                 break
-            a = A[batch, None]
-            b = B[batch, None]
-            w = self.od[batch, None]
-            via = np.minimum(d[a, A] + d[b, B], d[a, B] + d[b, A]) + w
-            gains = np.maximum(0, before - via) @ self.avg
-            price = w[:, 0] - 0.25 * np.minimum(w[:, 0], self.bonus[a[:, 0], b[:, 0]] * 135.0)
-            k = batch[int(np.argmax(gains / price))]
-            i, j = int(A[k]), int(B[k])
-            edges.append((i, j))
-            t = d[:, i, None] + D[i, j] + d[j, None, :]
-            d = np.minimum(d, np.minimum(t, t.T))
-        return sorted(edges)
+            # Rank longer shortcuts and short local connections side by side.
+            score=(dist[a,b]-self.D[a,b])/(.6+self.D[a,b]**.84)
+            r=candidates[np.argsort(-score[candidates],kind='stable')[:138]]
+            u,v=a[r],b[r]
+            through=dist[u,:,None]+dist[v,None,:]+self.D[u,v,None,None]
+            reduced=np.maximum(0,dist[a,b]-np.minimum(through[:,a,b],through[:,b,a]))
+            gain=(reduced*pair_weight).mean(axis=1)
+            weights=self.W*(~served)
+            added=np.array([weights[self.covers(int(i),int(j))].sum() for i,j in zip(u,v)])
+            merit=(gain+.73*added)/(self.D[u,v]+.75)
+            i=int(np.argmax(merit))
+            h,k=int(u[i]),int(v[i])
+            links.append((h,k))
+            dist=np.minimum(dist,np.minimum(through[i],through[i].T))
+            served[self.covers(h,k)]=True
+        return links
 
-    def bridges(self, edges, d):
-        """Use the length of vulnerable paths, with all peak districts counted."""
-        import networkx as nx
 
-        g = nx.Graph()
-        g.add_nodes_from(range(self.n))
-        g.add_edges_from(edges)
-        raw = sorted(pair(a, b) for a, b in nx.bridges(g))
-        if not raw:
-            return 0.0, np.zeros(len(self.ii))
-        x, y = np.array(raw).T
-        side = d[:, x] < d[:, y]
-        cost = self.D[x, y]
-        return cost.sum(), (side[self.ii] != side[self.jj]) @ cost
+def encode(nodes,links,n):
+    return {'nodes':[[float(x),float(y)] for x,y in nodes],
+            'links':[[int(a),int(b)] for a,b in links], 'peaks':list(range(n))}
 
-    def treelines(self, price, limit, cut, importance):
-        from scipy.sparse.csgraph import minimum_spanning_tree
 
-        t = minimum_spanning_tree(price).tocoo()
-        edges = sorted(pair(int(a), int(b)) for a, b in zip(t.row, t.col))
-        d = self.distances(edges)
-        length = sum(self.D[e] for e in edges)
-        A, B = self.ii, self.jj
-        baseprice = price[A, B]
-        for _ in range(40):
-            risk, protection = self.bridges(edges, d)
-            detour = self.metric(d)
-            gap = risk - cut * length
-            if detour <= limit and gap <= 1.0e-8:
-                break
-            before = d[A, B]
-            # candidate links serving both goals are especially useful
-            access = np.maximum(0, before - self.od) / (self.od + 0.6)
-            credit = np.minimum(protection, max(0, gap))
-            likely = access + 1.3 * credit / self.od
-            sample = np.argsort(-likely, kind="stable")[:145]
-            sample = sample[access[sample] > 0.012]
-            if not len(sample):
-                break
-            a = A[sample, None]
-            b = B[sample, None]
-            w = self.od[sample, None]
-            via = np.minimum(d[a, A] + d[b, B], d[a, B] + d[b, A]) + w
-            gains = np.maximum(0, before - via) @ self.avg
-            utility = importance * np.minimum(gains, max(0.0015, detour - limit))
-            reward = np.maximum(credit[sample], np.minimum(0.001, protection[sample]))
-            if gap > 0:
-                reward += np.minimum(gap * 0.12, protection[sample] * 0.06)
-            k = sample[int(np.argmax((utility + reward) / baseprice[sample]))]
-            i, j = int(A[k]), int(B[k])
-            edges.append((i, j))
-            t = d[:, i, None] + self.D[i, j] + d[j, None, :]
-            d = np.minimum(d, np.minimum(t, t.T))
-            length += self.D[i, j]
-        return sorted(edges)
+def covered_by(A,B,X):
+    """One row per candidate line, one column per local population cell."""
+    dx=(B[:,0]-A[:,0])[:,None]
+    dy=(B[:,1]-A[:,1])[:,None]
+    x=X[:,0]-A[:,0,None]
+    y=X[:,1]-A[:,1,None]
+    u=np.clip((x*dx+y*dy)/np.maximum(1.e-15,dx*dx+dy*dy),0,1)
+    return (x-u*dx)**2+(y-u*dy)**2 <= D2
 
-    def plans(self, limit, cut):
-        offered = set()
-        for bias in [0, 70.0, 145.0]:
-            price = self.D - np.minimum(self.D * 0.33, self.bonus * bias)
-            for emphasis in [18.0, 140.0, 600.0]:
-                route = self.treelines(price, limit, cut, emphasis)
-                frozen = tuple(route)
-                if frozen not in offered:
-                    offered.add(frozen)
-                    yield route
-        for seed in range(5):
-            route = self.improve(circuit(self.D, seed * 7), limit)
-            frozen = tuple(route)
-            if frozen not in offered:
-                offered.add(frozen)
-                yield route
 
-    def trim(self, edges, limit, cut):
-        """Remove expansions whose service can already be provided by other links."""
-        while True:
-            _, protected = self.bridges(edges, self.distances(edges))
-            candidates = []
-            for e, h in enumerate(edges):
-                if protected[self.num[h]] > 0:
-                    continue
-                saving = self.D[h] - self.bonus[h] * 120.0
-                if saving <= 0:
-                    continue
-                short = edges[:e] + edges[e + 1 :]
-                d = self.distances(short)
-                if self.metric(d) > limit:
-                    continue
-                left, _ = self.bridges(short, d)
-                if left > cut * sum(self.D[k] for k in short) + 1e-8:
-                    continue
-                candidates.append((saving, short))
-            if not candidates:
-                return edges
-            edges = max(candidates)[1]
+def sample_ends(anchors, targets, radius=.996):
+    diff=anchors-targets
+    norm=np.maximum(np.linalg.norm(diff,axis=1),1e-10)
+    return targets+diff*(radius/norm)[:,None]
 
-    def exchange(self, edges, limit, cut):
-        """Try one cheaper alignment at a time. Preserve all three safeguards."""
-        A, B = self.ii, self.jj
-        for _ in range(8):
-            changes = []
-            length = sum(self.D[k] for k in edges)
-            kept = self.pop[self.cover(edges)].sum()
-            for u, old in enumerate(edges):
-                short = edges[:u] + edges[u + 1 :]
-                d = self.distances(short)
-                before = d[A, B]
-                finite = np.isfinite(before)
-                try_edge = (self.od < self.D[old] - 0.15) & (before > self.od * 1.02)
-                if not finite.all():
-                    try_edge &= ~finite
-                else:
-                    # Prioritize local changes at one of the replaced endpoints.
-                    try_edge &= (
-                        (A == old[0])
-                        | (B == old[0])
-                        | (A == old[1])
-                        | (B == old[1])
-                        | (before > 2.0 * self.od)
-                    )
-                idx = np.flatnonzero(try_edge)
-                if not len(idx):
-                    continue
-                if len(idx) > 46:
-                    score = (
-                        (before[idx] - self.od[idx]) / self.od[idx]
-                        if finite.all()
-                        else -self.od[idx]
-                    )
-                    idx = idx[np.argsort(-score, kind="stable")[:46]]
-                a = A[idx, None]
-                b = B[idx, None]
-                w = self.od[idx, None]
-                tentative = np.minimum(
-                    before, np.minimum(d[a, A] + d[b, B], d[a, B] + d[b, A]) + w
-                )
-                good = idx[tentative @ self.avg < limit]
-                if not len(good):
-                    continue
-                for i in good[np.argsort(self.od[good], kind="stable")[:5]]:
-                    new = int(A[i]), int(B[i])
-                    newlength = length - self.D[old] + self.D[new]
-                    gain = length - newlength
-                    no = short + [new]
-                    access = self.pop[self.cover(no)].sum() - kept
-                    value = gain + access * 245.0
-                    if value < 0.15:
-                        continue
-                    changes.append((value, newlength, no))
-            for value, size, plan in sorted(changes, reverse=True):
-                if self.bridges(plan, self.distances(plan))[0] <= size * cut + 1e-8:
-                    edges = sorted(plan)
+
+class Layout:
+    def __init__(self,m,edges):
+        self.m=m
+        self.nodes=list(m.P)
+        self.edges=set(edges)
+        self.counts=np.zeros(len(m.X),dtype=int)
+        self.segments={}
+        self.parent={}
+        self.room={}
+        for ab in edges:
+            a,b=ab
+            self.parent[ab]=ab
+            self.room[ab]=.107*m.D[a,b]
+            ids=m.covers(a,b)
+            self.segments[ab]=ids
+            self.counts[ids]+=1
+        self.reach=m.W[self.counts>0].sum()
+
+    def length(self):
+        return sum(math.dist(self.nodes[a],self.nodes[b]) for a,b in sorted(self.edges))
+
+    def as_net(self):
+        return encode(self.nodes,sorted(self.edges),self.m.n)
+
+    def add(self,a,b,parent=None):
+        n=(a,b)
+        self.edges.add(n)
+        self.parent[n]=parent
+        x,y=self.nodes[a],self.nodes[b]
+        ids=segment_hits(self.m.X,x,y)
+        self.segments[n]=ids
+        self.reach+=self.m.W[ids[self.counts[ids]==0]].sum()
+        self.counts[ids]+=1
+
+    def break_line(self,k,pt):
+        a,b=k
+        self.edges.remove(k)
+        p=self.parent.pop(k)
+        subset=self.segments.pop(k)
+        self.counts[subset]-=1
+        self.reach-=self.m.W[subset[self.counts[subset]==0]].sum()
+        t=len(self.nodes)
+        self.nodes.append(pt)
+        self.add(a,t,p)
+        self.add(t,b,p)
+        return t
+
+    def curve(self,k,threshold):
+        A,B=(self.nodes[i] for i in k)
+        length=math.dist(A,B)
+        par=self.parent[k]
+        max_add=self.room.get(par,1.75)
+        if length<.27 or max_add<.0006:
+            return
+        near=np.array(self.m.tree.query_ball_point((A+B)*.5,length*.5+2.65,return_sorted=True),int)
+        m=self.m
+        X=m.X[near]
+        t=np.clip(((X-A)@(B-A))/(length*length),0,1)
+        anchor=A+t[:,None]*(B-A)
+        dist=np.linalg.norm(anchor-X,axis=1)
+        idx=np.flatnonzero((self.counts[near]==0)&(dist>REACH)&(dist<2.62))
+        if not len(idx):
+            return
+        unit=(anchor[idx]-X[idx])/dist[idx,None]
+        normal=np.column_stack((-unit[:,1],unit[:,0]))
+        q=X[idx]
+        # Pull a line just far enough toward clusters at the edge of the catchment.
+        points=np.vstack([q+r*unit+h*normal for r,h in
+                          ((.997,0),(.924,0),(.69,0),(.32,0),(.989,.13),(.989,-.13),(.947,.31),(.947,-.31))])
+        extra=np.linalg.norm(points-A,axis=1)+np.linalg.norm(points-B,axis=1)-length
+        allow=(extra<max_add)&(extra<length*.5)&(extra>1.e-7)&(np.max(abs(points),axis=1)<30.49)
+        if not np.any(allow):
+            return
+        points=points[allow]
+        extra=extra[allow]
+        original=(dist<=REACH)
+        marginal=m.W[near]*(self.counts[near]<=original.astype(int))
+        hits=covered_by(A[None,:],points,X)|covered_by(points,B[None,:],X)
+        gain=hits@marginal-original@marginal
+        merit=gain/(extra+.009)
+        best=int(merit.argmax())
+        if merit[best]>threshold:
+            self.break_line(k,points[best])
+            if par is not None:
+                self.room[par]-=extra[best]
+
+    def densify(self,goal,thresholds):
+        for threshold in thresholds:
+            if self.reach>=goal:return
+            # Long spans have more freedom to bend at little cost.
+            for k in sorted(self.edges,key=lambda z:(-math.dist(self.nodes[z[0]],self.nodes[z[1]]),z)):
+                self.curve(k,threshold)
+                if self.reach>=goal:return
+
+
+    def spurs(self,goal):
+        """Add feeders to the most people per km of new track."""
+        m=self.m
+        if self.reach>=goal:return
+        if not hasattr(m,"contacts"):m.contacts=catchment_pairs(m)
+        a,b,first,second=m.contacts
+        order=np.argsort(m.X[:,1],kind='stable')
+        sy=m.X[order,1]
+        for iteration in range(95):
+            if self.reach>=goal:break
+            lines=sorted(self.edges)
+            service,ids,U,dif,length=index_lines(self.nodes,lines)
+            available=np.flatnonzero(self.counts==0)
+            if not len(available):break
+            dist,hit=service.query(m.X[available])
+            value=m.W[available]/np.maximum(.20,dist-.95)
+            top=np.argsort(-value,kind='stable')[:450]
+            target=m.X[available[top]]
+            span=ids[hit[top]]
+            v=dif[span]
+            frac=np.clip(((target-U[span])*v).sum(axis=1)/np.maximum(1e-12,length[span]**2),0.,1.)
+            closest=U[span]+frac[:,None]*v
+            single=sample_ends(closest,target,.998)
+            chosen=np.zeros(len(m.W),bool)
+            chosen[available[top]]=True
+            use=(chosen[a]|chosen[b])&((self.counts[a]+self.counts[b])==0)
+            end=np.vstack([single,first[use],second[use]])
+            dist,hit=service.query(end)
+            edge=ids[hit]
+            along=np.clip(((end-U[edge])*dif[edge]).sum(1)/np.maximum(length[edge]**2,1.e-12),0,1)
+            along=np.where(along*length[edge]<.025,0,np.where((1-along)*length[edge]<.025,1,along))
+            anchors=U[edge]+along[:,None]*dif[edge]
+            distance=np.linalg.norm(end-anchors,axis=1)
+            good=(distance>.032)&(np.max(abs(end),axis=1)<30.49)
+            ix=np.flatnonzero(good)
+            if not len(ix):break
+            gain=batch_gain(m.X,m.W,self.counts,anchors[ix],end[ix],sy,order)
+            rank=gain/(distance[ix]+.017)
+            best=rank.max()
+            if best<=0:break
+            k=0
+            for idx in np.argsort(-rank,kind='stable'):
+                if self.reach>=goal or k>=9:break
+                if rank[idx]<best*.58:break
+                t=ix[idx]
+                line=lines[edge[t]]
+                if line not in self.edges:continue
+                impact=segment_hits(m.X,anchors[t],end[t])
+                actual=m.W[impact[self.counts[impact]==0]].sum()
+                if actual<=0 or actual<.965*gain[idx]:continue
+                if along[t]==0:base=line[0]
+                elif along[t]==1:base=line[1]
+                else:base=self.break_line(line,anchors[t])
+                at=len(self.nodes)
+                self.nodes.append(end[t])
+                self.add(base,at)
+                k+=1
+            if not k:break
+
+
+# Regular loops, relinks and small changes to remove excess trunk length.
+import random
+from numba import njit
+from scipy.sparse.csgraph import minimum_spanning_tree
+
+
+@njit
+def route_stats(edges,D,loss,starts,cells,pop,flow):
+    """Standard bridge accounting and passenger trip lengths on the trunk graph."""
+    n=len(D)
+    adj=np.empty((n,n),np.int64)
+    degree=np.zeros(n,np.int64)
+    length=0.
+    for edge in edges:
+        a=edge//n
+        b=edge%n
+        adj[a,degree[a]]=b
+        adj[b,degree[b]]=a
+        degree[a]+=1
+        degree[b]+=1
+        length+=D[a,b]
+    if degree.min()==0:
+        return (1.e6,0.,0.,0.,0.,0.)
+    prev=np.full(n,-1,np.int64)
+    enter=np.zeros(n,np.int64)
+    low=np.zeros(n,np.int64)
+    cut=0.
+    p=0
+    num=1
+    enter[0]=1
+    low[0]=1
+    while p!=-1:
+        if degree[p]==0:
+            t=prev[p]
+            if t>=0:
+                if low[p]>enter[t]:
+                    cut+=D[p,t]
+                low[t]=min(low[p],low[t])
+            p=t
+            continue
+        degree[p]-=1
+        q=adj[p,degree[p]]
+        if q==prev[p]:
+            continue
+        if enter[q]:
+            low[p]=min(low[p],enter[q])
+        else:
+            prev[q]=p
+            p=q
+            num+=1
+            enter[p]=num
+            low[p]=num
+    if num!=n:
+        return (1.e6,0.,0.,0.,0.,0.)
+    walk=np.full((n,n),1.e6)
+    for i in range(n):
+        walk[i,i]=0.
+    reached=np.zeros(len(pop),np.uint8)
+    coverage=0.
+    for edge in edges:
+        a=edge//n
+        b=edge%n
+        walk[a,b]=D[a,b]
+        walk[b,a]=D[a,b]
+        for it in range(starts[edge],starts[edge+1]):
+            j=cells[it]
+            if not reached[j]:
+                reached[j]=1
+                coverage+=pop[j]
+    for k in range(n):
+        for i in range(n):
+            reach=walk[i,k]
+            if reach<1.e6:
+                for j in range(n):
+                    walk[i,j]=min(walk[i,j],reach+walk[k,j])
+    average,centre,slow=0.,0.,0.
+    for i in range(n):
+        for j in range(i):
+            ratio=walk[i,j]*loss[i,j]
+            average+=ratio
+            centre+=ratio*flow[i,j]
+            slow+=max(0.,ratio-2.1)**2
+    pairs=n*(n-1)*.5
+    return length,coverage,average/pairs,centre,cut,slow/pairs
+
+
+def trunk_data(m):
+    n=m.n
+    d=m.D
+    loss=1./(d+np.eye(n))
+    p=np.arange(n)
+    radial=np.linalg.norm(m.P,axis=1)
+    central=(.45+.55*np.exp(-radial/15.))*(1-.45*p/n)
+    flow=central[:,None]*central[None,:]
+    flow=flow/np.tril(flow,-1).sum()
+    lookup=[0]
+    combined=[]
+    for a in range(n):
+        for b in range(n):
+            if a<b:
+                combined.extend(m.covers(a,b))
+            lookup.append(len(combined))
+    return (d,loss,np.array(lookup,dtype=np.int64),np.array(combined,dtype=np.int64),m.W.copy(),flow)
+
+
+def improve(m,base,data,allow=0.,direct=1.33,cover_price=240.,steps=13000,seed=14071):
+    """Anneal small neighbourhood changes while every peak stays connected."""
+    rng=random.Random(seed)
+    n=m.n
+    D=m.D
+    def code(a,b):
+        return a*n+b if a<b else b*n+a
+    near=np.argsort(D,axis=1,kind='stable')[:,1:min(n,12)].tolist()
+    proposals=[code(i,j) for i in range(n) for j in near[i]]
+    scale=max(1.,sum(D[a,b] for a,b in base))
+    def evaluate(s):
+        res=route_stats(np.asarray(s,np.int64),*data)
+        length,cover,allpairs,centre,cut,slow=res
+        if length>1.e5:return 1.e9,res
+        bypass=max(allpairs,.7*centre+.3*allpairs)
+        value=(length-cover_price*cover+scale*(.23*(bypass-direct)+
+               5.*max(0.,bypass-direct)+.14*slow)+
+               .06*cut+1.33*max(0.,cut-allow))
+        return value,res
+
+    current=sorted(set(code(a,b) for a,b in base))
+    energy,vals=evaluate(current)
+    best=current
+    best_value=energy
+    best_item=vals
+    for step in range(steps):
+        t=step/steps
+        temp=scale*(.012*(.003**t))
+        size=len(current)
+        x=rng.randrange(size)
+        a,b=divmod(current[x],n)
+        proposal=current.copy()
+        typ=rng.random()
+        if typ<.14:
+            proposal[x]=proposal[-1]
+            proposal.pop()
+        elif typ<.28:
+            addition=rng.choice(proposals)
+            if addition in current:continue
+            proposal.append(addition)
+        elif typ<.7:
+            if rng.random()<.5:a,b=b,a
+            k=rng.randrange(3 if n>3 else n-1) if rng.random()<.5 else rng.randrange(len(near[a]))
+            z=near[a][k]
+            if z==b:continue
+            link=code(z,b) if rng.random()<.77 else code(a,z)
+            if link in current:continue
+            proposal[x]=link
+        elif typ<.84:
+            link=rng.choice(proposals)
+            if link in current:continue
+            proposal[x]=link
+        else:
+            y=rng.randrange(size)
+            c,d=divmod(current[y],n)
+            if a==c or a==d or b==c or b==d:continue
+            if rng.random()<.5:c,d=d,c
+            p,q=code(a,c),code(b,d)
+            if p in current or q in current:continue
+            proposal[x]=p
+            proposal[y]=q
+        value,info=evaluate(proposal)
+        if value<energy or (value<1.e8 and rng.random()<math.exp((energy-value)/temp)):
+            energy=value
+            current=proposal
+            if value<best_value:
+                best_value=value
+                best=proposal
+                best_item=info
+    return [divmod(z,n) for z in sorted(best)],best_item
+
+
+def catchment_pairs(m):
+    """Meeting points of the walking circles of two neighbouring grid cells."""
+    radius=.9984
+    pairs=m.tree.query_pairs(2.*radius,output_type="ndarray")
+    pairs=pairs[np.lexsort((pairs[:,1],pairs[:,0]))]
+    a,b=pairs.T
+    mid=.5*(m.X[a]+m.X[b])
+    v=m.X[a]-m.X[b]
+    width=(v*v).sum(axis=1)
+    tilt=np.column_stack((-v[:,1],v[:,0]))
+    factor=np.sqrt(np.maximum(0.,radius**2/np.maximum(1e-10,width)-.25))
+    return a,b,mid+factor[:,None]*tilt,mid-factor[:,None]*tilt
+
+
+@njit
+def batch_gain(xy,w,served,A,B,sy,order):
+    """Exact catchment gained by a feeder, using a horizontal range index."""
+    out=np.zeros(len(A))
+    for i in range(len(A)):
+        x,y=A[i]
+        dx,dy=B[i,0]-x,B[i,1]-y
+        size=dx*dx+dy*dy
+        if size<1.e-10:
+            continue
+        lo=x+min(0.,dx)-1.
+        hi=x+max(0.,dx)+1.
+        beg=np.searchsorted(sy,y+min(0.,dy)-1.)
+        end=np.searchsorted(sy,y+max(0.,dy)+1.,side='right')
+        score=0.
+        for z in range(beg,end):
+            k=order[z]
+            if served[k] or xy[k,0]<lo or xy[k,0]>hi:
+                continue
+            ex=xy[k,0]-x
+            ey=xy[k,1]-y
+            t=max(0.,min(1.,(ex*dx+ey*dy)/size))
+            if (ex-t*dx)**2+(ey-t*dy)**2<=D2:
+                score+=w[k]
+        out[i]=score
+    return out
+
+
+def index_lines(nodes,edges,step=.24):
+    points=np.asarray(nodes)
+    links=np.asarray(edges)
+    start,end=points[links[:,0]],points[links[:,1]]
+    diff=end-start
+    length=np.linalg.norm(diff,axis=1)
+    parts=np.maximum(1,np.ceil(length/step).astype(int))
+    ids=np.repeat(np.arange(len(start)),parts)
+    frac=(np.arange(len(ids))-np.repeat(np.cumsum(parts)-parts,parts)+.5)/parts[ids]
+    samples=start[ids]+diff[ids]*frac[:,None]
+    return cKDTree(samples),ids,start,diff,length
+
+
+def plan(u):
+    # Combine three different service requirements. Dense cores reward
+    # walkable coverage. In a group of large towns, residents near
+    # secondary centres may need similar access despite a weaker core.
+    # At the urban fringe allow more transfers before laying extra track.
+    def ramp(x, lo, hi):
+        return max(0.0, min(1.0, (float(x) - lo) / (hi - lo)))
+
+    m = u.mass
+    pop = u.W
+    radius = u.radius
+    inner = float(pop[radius < 17].sum())
+    core = ramp(pop[radius < 10].sum(), .34, .58)
+    density = ramp(pop @ pop * 1000.0, .79, 1.27)
+    size = ramp(m, 2.75, 6.25)
+    town = float(pop[u.nearest <= 2.].sum())
+    hubs = ramp(town, .29, .395)
+    centre = min(.751, .575 + .165 * size + .024 * core + .158 * density)
+    centre = min(centre, .755 - .069 * size * ramp(density, .55, 1.0))
+    ordinary = .519 + .090 * size
+    central = ramp(inner, .45, .685)
+    coverage = (1.0 - central) * ordinary + central * centre
+    suburbs = ramp(m, 5.5, 11.5) * hubs * ramp(inner, .405, .49)
+    coverage = max(coverage, .53 + .210 * suburbs)
+    coverage *= .74 + .26 * ramp(town, .29, .36)
+    coverage = max(coverage, .486)
+    heavy = max(central, suburbs)
+    limit = max(1.359 + .106 * ramp(6.0-m, 0., 3.1), 1.466 - .085 * heavy)
+    limit = min(limit, 1.446 - .088 * ramp(m, 8., 15.))
+    cut = max(.208 * ramp(4.6-m, 0., 1.75), .092 * (1.0-heavy))
+    # In big conurbations surrounded by several nearby centres, take
+    # the extra time to reach residents between and beyond those centres.
+    # Bring the average journey closer to a straight line as well.
+    metro = ramp(m, 6., 10.) * ramp(inner, .515, .615) * ramp(town, .39, .456)
+    metro *= 1.-ramp(density, .8, 1.4)
+    coverage = max(coverage, .526 + .293 * metro)
+    limit = min(limit, 1.48 - .14*metro)
+    # Small town systems with widely spaced peaks benefit from
+    # cross-links. A single expensive break could isolate many towns.
+    local = ramp(3.9-m, .45, 1.32) * ramp(.57-town, .035, .125)
+    coverage = max(coverage, .50 + .17 * local)
+    cut = min(cut, .23 * (1.-local))
+    # Short catchments built around a compact centre, or a continuous
+    # built-up region with many millions of residents outside the core,
+    # both call for an additional budget for feeder links.
+    hub = ramp(inner,.60,.745) * ramp(pop[radius < 10].sum(),.36,.525)
+    hub *= ramp(.605-town,.047,.096)
+    belt = ramp(m,16.,24.)
+    coverage = max(coverage,.54 + .166*hub,.52 + .292*belt)
+    cut *= 1.-belt
+    # When almost all residents in a smaller system are clustered
+    # around a common centre, save track by allowing transfers there.
+    spokes = ramp(4.-m,.12,1.2) * ramp(town,.415,.54) * ramp(inner,.485,.72)
+    coverage = max(.5,coverage-.034*spokes*ramp(.67-coverage,.04,.10))
+    cut = cut + .036*spokes
+    # A broad spread of low-density neighbourhoods makes a single
+    # broken radial costly. Share trunks and preserve a second exit.
+    dispersed = ramp(.81-pop@pop*1000., .071, .17)*ramp(5.2-m, .68, 1.78)
+    cut *= 1. - dispersed
+    coverage = max(coverage, .501 + .163*dispersed)
+    coverage += .022 * ramp(.52-town,.032,.11) * ramp(m,1.8,3.5) * (1.-size)
+    # Extra feeder service is cheap in a very compact inner region.
+    concentration = ramp(pop@pop*1000., 1.18, 1.54)*ramp(inner,.56,.68)
+    coverage = max(coverage, .56+.231*concentration)
+    return coverage, cut, limit-.018+.049*spokes
+
+@njit
+def serves(a,b,p):
+    x,y=p[0]-a[0],p[1]-a[1]
+    dx,dy=b[0]-a[0],b[1]-a[1]
+    r=min(1.,max(0.,(x*dx+y*dy)/max(dx*dx+dy*dy,1e-15)))
+    return (x-r*dx)**2+(y-r*dy)**2<=D2
+
+
+@njit
+def relax(X,pos,links,n,rosette,slack,W,goal,exchange,exposed):
+    """Shorten bends and branches with a population budget. Keep all the peaks fixed."""
+    N=len(pos)
+    E=len(links)
+    P=len(X)
+    degree=np.zeros(N,np.int64)
+    for a,b in links:
+        degree[a]+=1
+        degree[b]+=1
+    edges=np.full((N,degree.max()),-1,np.int64)
+    ns=np.empty_like(edges)
+    count=np.zeros(P,np.int64)
+    hit=np.zeros((E,P),np.uint8)
+    degree[:]=0
+    for i in range(E):
+        a,b=links[i]
+        for g,h in ((a,b),(b,a)):
+            edges[g,degree[g]]=i
+            ns[g,degree[g]]=h
+            degree[g]+=1
+        for j in range(P):
+            if serves(pos[a],pos[b],X[j]):
+                hit[i,j]=1
+                count[j]+=1
+    # Trace the peak-free twigs, so moving them can never slow a peak-to-peak trip.
+    left=degree.copy()
+    spine=np.ones(E,np.uint8)
+    for i in range(n,N):
+        g=i
+        while g>=n and left[g]==1:
+            for t in range(degree[g]):
+                e=edges[g,t]
+                if spine[e]:
+                    h=ns[g,t]
+                    spine[e]=0
+                    left[g]-=1
+                    left[h]-=1
+                    g=h
                     break
-            else:
-                break
-        return self.trim(edges, limit, cut)
+    must=np.empty(P,np.int64)
+    options=np.empty((len(rosette)+3,2))
+    limit=np.zeros(N)
+    for i in range(n,N):
+        for t in range(degree[i]):
+            if spine[edges[i,t]]:
+                a,b=pos[i],pos[ns[i,t]]
+                limit[i]+=math.hypot(a[0]-b[0],a[1]-b[1])
+        limit[i]*=1.+slack
+    # Each curved line can trade cells at the margin. Use population
+    # weights, with a hard floor on the total share served. Before
+    # testing exchanges, remove gratuitous bends at no cost to riders.
+    nearby=np.empty(P,np.int64)
+    # To swap service between corridors, let a bend make a small
+    # investment in new coverage. The least efficient existing legs
+    # can then be shortened while keeping the same network-wide floor.
+    lowest=0.
+    at_risk=0.
+    for e in range(E):
+        a,b=links[e]
+        r=math.hypot(pos[a,0]-pos[b,0],pos[a,1]-pos[b,1])
+        lowest+=r
+        if exposed[e]:at_risk+=r
+    ceiling=at_risk/max(.001,lowest)+.0025
+    prices=(.21,.30,.50,.78,1.2,1.6,1.85,.95,.64,.33,.21,.12,.045,0.,0.)
+    price_scale=lowest/max(.34,goal)
+    winning=pos.copy()
+    for step in range(3 if exchange else 0,3+len(prices) if exchange else 10):
+        price=prices[step-3]*price_scale if exchange else 0.
+        mass=0.
+        for j in range(P):
+            if count[j]>0:mass+=W[j]
+        floor=min(mass,goal+.000012)
 
-    def backbone(self, limit, cut=0.0):
-        candidates = []
-        for edges in self.plans(limit, cut):
-            used = self.pop[self.cover(edges)].sum()
-            length = sum(self.D[t] for t in edges)
-            candidates.append((length - used * 270, edges))
-        self.num = {(a, b): h for h, (a, b) in enumerate(zip(self.ii, self.jj))}
-        options = []
-        for _, plan in sorted(candidates)[:6]:
-            small = self.trim(plan, limit, cut)
-            value = sum(self.D[h] for h in small) - self.pop[self.cover(small)].sum() * 284.0
-            options.append((value, small))
-        seen = set()
-        for _, plan in sorted(options):
-            if tuple(plan) in seen:
-                continue
-            seen.add(tuple(plan))
-            yield self.exchange(plan, limit, cut)
-            if len(seen) == 3:
-                return
-
-    def targets(self):
-        # For denser urban areas plan more capacity near homes, tighter
-        # travel times and extra redundancy.
-        m = self.millions
-        pop = self.pop
-        core = float(pop[norm(self.q) < 10.0].sum())
-        compact = max(0.0, min(1.0, (core - 0.34) / 0.24))
-        dense = max(0.0, min(1.0, ((pop * pop).sum() * 1000.0 - 0.79) / 0.48))
-        scale = max(0.0, min(1.0, (m - 2.75) / 3.50))
-        goal = 0.575 + 0.165 * scale + 0.024 * compact + 0.158 * dense
-        goal = min(0.790, max(0.59, goal))
-        if dense < 0.65:
-            goal = min(0.751, goal)
-        limit = 1.358 + 0.071 * max(0.0, min(1.0, (5.5 - m) / 2.65))
-        cut = 0.232 * max(0.0, min(1.0, (4.6 - m) / 1.75))
-        # A region with several distant centers may need longer feeder trips.
-        # Weight the tradeoff using the share and absolute size of the inner city.
-        inner = float(pop[norm(self.q) < 17.0].sum())
-        strength = np.clip(max((inner - 0.45) / 0.235, (inner * m - 4.0) / 6.0), 0.0, 1.0)
-        goal = (0.579 + 0.019 * dense) * (1.0 - strength) + strength * goal
-        limit = max(limit, 1.436 - 0.078 * strength)
-        cut = max(cut, 0.126 * (1 - strength))
-        return limit, cut, goal
-
-    def junctions(self, edges, limit, cut):
-        """Merge two exits into a shared right of way when this saves track.
-        Propose a three-way junction at a geometric median, then test access,
-        route lengths and single-link failures before changing the topology.
-        """
-        from itertools import combinations
-        import networkx as nx
-
-        xy = self.xy.copy()
-        links = list(edges)
-        count = np.zeros(len(self.q), int)
-        hits = {}
-
-        def hit(a, b):
-            ids = self.local(a, b, 1.02)
-            return ids[corridor(self.q[ids], a, b)]
-
-        for i, j in links:
-            hits[i, j] = hit(xy[i], xy[j])
-            count[hits[i, j]] += 1
-        tests = []
-        for i, p in enumerate(xy):
-            near = sorted(a if b == i else b for a, b in edges if i in (a, b))
-            for j, k in combinations(near, 2):
-                z = xy[[i, j, k]]
-                cost = self.D[i, j] + self.D[i, k]
-                if (z[1] - p) @ (z[2] - p) < -0.40 * self.D[i, j] * self.D[i, k]:
+        for ii in range(n,N):
+            i=ii if step%2==0 else N+n-1-ii
+            d=degree[i]
+            if d==0:continue
+            w=0
+            # Remove the incident segments temporarily and list the new gaps.
+            for t in range(d):
+                e=edges[i,t]
+                for j in range(P):
+                    if hit[e,j]:
+                        count[j]-=1
+                        if count[j]==0:
+                            must[w]=j
+                            w+=1
+            x,y=pos[i]
+            near=0
+            if step>=3:
+                # A trial within one kilometre of the old junction can
+                # add new cells at most two kilometres from its old arms.
+                for j in range(P):
+                    if count[j]!=0:continue
+                    dx,dy=X[j,0]-x,X[j,1]-y
+                    for t in range(d):
+                        a,b=pos[ns[i,t]]
+                        ex,ey=a-x,b-y
+                        u=min(1.,max(0.,(dx*ex+dy*ey)/max(1.e-12,ex*ex+ey*ey)))
+                        if (dx-u*ex)**2+(dy-u*ey)**2<4.00001:
+                            nearby[near]=j
+                            near+=1
+                            break
+            now=0.
+            for j in range(w):now+=W[must[j]]
+            slack_mass=max(mass-floor,0.) if step>=3 else 0.
+            record=0.
+            backbone=0.
+            exposed_here=0.
+            mx=my=scale=0.
+            for t in range(d):
+                u,v=pos[ns[i,t]]
+                r=math.hypot(x-u,y-v)
+                record+=r
+                if spine[edges[i,t]]:backbone+=r
+                if exposed[edges[i,t]]:exposed_here+=r
+                a=1./max(.001,r)
+                scale+=a
+                mx+=a*u
+                my+=a*v
+            options[0,0]=mx/scale
+            options[0,1]=my/scale
+            if d==2:
+                a,b=pos[ns[i,0]],pos[ns[i,1]]
+                dx,dy=b[0]-a[0],b[1]-a[1]
+                h=min(.99,max(.01,((x-a[0])*dx+(y-a[1])*dy)/max(dx*dx+dy*dy,1e-12)))
+                options[0,0]=a[0]+h*dx
+                options[0,1]=a[1]+h*dy
+            for h in range(2):
+                options[1,h]=.5*(pos[i,h]+options[0,h])
+                options[2,h]=.85*pos[i,h]+.15*options[0,h]
+            for k in range(len(rosette)):
+                options[k+3,0]=x+rosette[k,0]
+                options[k+3,1]=y+rosette[k,1]
+            best=-1
+            objective=record
+            for k in range(len(options)):
+                px,py=options[k]
+                if max(abs(px),abs(py))>=30.49:continue
+                length=0.
+                along=0.
+                affected=0.
+                for t in range(d):
+                    u,v=pos[ns[i,t]]
+                    rr=math.hypot(px-u,py-v)
+                    if rr<.004:
+                        length=1e9
+                        break
+                    length+=rr
+                    if spine[edges[i,t]]:along+=rr
+                    if exposed[edges[i,t]]:affected+=rr
+                # Spend the available track budget locally. A branch can
+                # grow by a little, but cannot consume the full tolerance.
+                if exchange and affected>exposed_here+ceiling*(length-record)+.018:continue
+                if along>max(backbone,limit[i])+1e-9:continue
+                if length>=record-1.e-7 and (price<=0. or length>record+.28):continue
+                if step<3:
+                    for j in range(w):
+                        for t in range(d):
+                            if serves(options[k],pos[ns[i,t]],X[must[j]]):break
+                        else:break
+                    else:
+                        best=k
+                        record=length
+                        objective=length
                     continue
-                v = z.mean(axis=0)
-                for _ in range(18):
-                    w = 1.0 / np.maximum(norm(z - v), 1.0e-7)
-                    v = (w @ z) / w.sum()
-                d = norm(z - v)
-                if d.min() < 0.14 or d.sum() > cost - 0.05:
-                    continue
-                tests.append((float(cost - d.sum()), i, j, k, v))
-        changed = 0
-        for _, i, j, k, v in sorted(tests, key=lambda e: -e[0]):
-            gone = (pair(i, j), pair(i, k))
-            if any(e not in links for e in gone):
-                continue
-            z = xy[[i, j, k]]
-            direct = self.D[i, j] + self.D[i, k]
-            before = self.pop[count > 0].sum()
-            for e in gone:
-                count[hits[e]] -= 1
-            candidates = []
-            for a in (1.0, 0.7, 0.4):
-                move = xy[i] + a * (v - xy[i])
-                d = norm(z - move)
-                rows = [hit(move, y) for y in z]
-                served = np.unique(np.concatenate(rows))
-                change = (
-                    self.pop[count > 0].sum()
-                    + self.pop[served[count[served] == 0]].sum()
-                    - before
-                )
-                value = direct - d.sum() + 430.0 * min(change, 0.0) + 175.0 * max(change, 0.0)
-                if value > 0.035:
-                    candidates.append((value, move, rows))
-            h = len(xy)
-            join = [(i, h), (j, h), (k, h)]
-            fresh = [e for e in links if e not in gone] + join
-            g = nx.Graph()
-            g.add_edges_from(fresh)
-            weak = sorted(pair(a, b) for a, b in nx.bridges(g))
-            for value, new, rows in sorted(candidates, key=lambda e: -e[0]):
-                nxt = np.vstack((xy, new))
-                s, t = np.array(fresh).T
-                lens = norm(nxt[s] - nxt[t])
-                if weak:
-                    a, b = np.array(weak).T
-                    if norm(nxt[a] - nxt[b]).sum() > cut * lens.sum() + 1e-9:
-                        continue
-                distance = np.full((h + 1, h + 1), np.inf)
-                distance[s, t] = distance[t, s] = lens
-                if self.metric(floyd_warshall(distance, directed=False)) > limit:
-                    continue
-                for key, row in zip(join, rows):
-                    hits[key] = row
-                    count[row] += 1
-                xy = nxt
-                links = fresh
-                changed += 1
-                break
-            else:
-                for e in gone:
-                    count[hits[e]] += 1
-            if changed == 12:
-                break
-        return xy, links
-
-    def shape(self, xy, edges, stretch, price):
-        """Allow small two-leg or parallel offsets where extra riders justify them."""
-        corridors = []
-        count = np.zeros(len(self.q), np.int32)
-        for i, j in edges:
-            a, b = xy[i], xy[j]
-            length = norm(a - b)
-            around = self.local(a, b, min(3.0, 1.12 + length * 0.145))
-            take = corridor(self.q[around], a, b)
-            count[around[take]] += 1
-            corridors.append((length, around, take))
-        pts = xy.tolist()
-        out = []
-        for k in np.argsort([-e[0] for e in corridors], kind="stable"):
-            length, around, take = corridors[k]
-            i, j = edges[k]
-            a, b = xy[i], xy[j]
-            count[around[take]] -= 1
-            free = around[count[around] == 0]
-            base = self.pop[free[corridor(self.q[free], a, b)]].sum()
-            side = np.array([a[1] - b[1], b[0] - a[0]]) / length
-            ts = np.arange(10, 91, 5) * 0.01
-            offsets = np.linspace(-1, 1, 37)
-            t, h = np.meshgrid(ts, offsets, indexing="ij")
-            x = t.ravel()[:, None]
-            heights = h.ravel()[:, None] * np.minimum(
-                1.6, length * np.sqrt(stretch * 2 * x * (1 - x))
-            )
-            y = np.maximum(x, 1 - x)
-            st = np.minimum(x, y)
-            left = np.vstack([x, st[x[:, 0] < 0.5]])
-            right = np.vstack([x, y[x[:, 0] < 0.5]])
-            halves = np.vstack([heights, heights[x[:, 0] < 0.5] * 0.7])
-            p = np.clip(a + left * (b - a) + halves * side, -30.49, 30.49)
-            q = np.clip(a + right * (b - a) + halves * side, -30.49, 30.49)
-            cost = norm(p - a) + norm(q - p) + norm(b - q) - length
-            valid = (cost > 1e-5) & (cost < stretch * length)
-            p, q, cost = p[valid], q[valid], cost[valid]
-            if len(p) and len(free):
-                z = self.q[free]
-                hit = (
-                    corridor(z, a, p[:, None, :])
-                    | corridor(z, p[:, None, :], q[:, None, :])
-                    | corridor(z, q[:, None, :], b)
-                )
-                more = hit @ self.pop[free] - base
-                num = int(np.argmax(more - cost * price))
-            if len(p) and len(free) and more[num] - cost[num] * price > 1e-6:
-                whole = self.q[around]
-                new = (
-                    corridor(whole, a, p[num])
-                    | corridor(whole, p[num], q[num])
-                    | corridor(whole, q[num], b)
-                )
-                count[around[new]] += 1
-                out.append((i, len(pts)))
-                pts.append(p[num].tolist())
-                if norm(q[num] - p[num]) > 1e-6:
-                    out.append((len(pts) - 1, len(pts)))
-                    pts.append(q[num].tolist())
-                out.append((len(pts) - 1, j))
-            else:
-                out.append((i, j))
-                count[around[take]] += 1
-        return pts, out
-
-    def branches(self, pts, edges, target):
-        """Score short branch termini at the intersections of walking catchments."""
-        from collections import defaultdict
-
-        aa, bb = np.array(pts)[np.asarray(edges)].transpose(1, 0, 2)
-        z = self.q
-        served = np.zeros(len(z), bool)
-        for a, b in zip(aa, bb):
-            keep = self.local(a, b, 1.02)
-            served[keep[corridor(z[keep], a, b)]] = True
-        rate = float(self.pop[served].sum())
-        if rate >= target:
-            return pts, edges
-        priority = np.argsort(-self.pop * (~served), kind="stable")
-        rem = priority[~served[priority]][:1720]
-        waiting = z[rem]
-        pop = self.pop[rem].copy()
-        tree = cKDTree(waiting)
-        delta = bb - aa
-        lens = np.sum(delta * delta, axis=1)
-
-        def nearest(q):
-            which = []
-            feet = []
-            for j in range(0, len(q), 400):
-                r = q[j : j + 400, None, :]
-                t = np.clip(((r - aa) * delta).sum(axis=2) / np.maximum(1.0e-12, lens), 0, 1)
-                foot = aa + t[..., None] * delta
-                k = np.argmin(((r - foot) ** 2).sum(axis=2), axis=1)
-                which.append(k)
-                feet.append(foot[np.arange(len(k)), k])
-            return np.concatenate(which), np.vstack(feet)
-
-        _, close = nearest(waiting)
-        ends = waiting + (close - waiting) * RADIUS / norm(close - waiting)[:, None]
-        pairs = np.array(sorted(tree.query_pairs(2 * RADIUS - 1.0e-6)), dtype=int)
-        if len(pairs):
-            x, y = waiting[pairs[:, 0]], waiting[pairs[:, 1]]
-            dif = y - x
-            mid = (x + y) * 0.5
-            u = (RADIUS / np.maximum(norm(dif), 1.0e-10)) ** 2 - 0.25
-            rot = np.column_stack((-dif[:, 1], dif[:, 0])) * np.sqrt(np.maximum(0, u))[:, None]
-            ends = np.vstack((ends, mid + rot, mid - rot))
-        ends = np.clip(ends, -30.48, 30.48)
-        which, feet = nearest(ends)
-        length = norm(ends - feet)
-        # A branch can feed a later branch. Update only the catchments whose
-        # nearest connection moves, and replace a segment by its junctions once.
-        reach = np.zeros((len(ends), len(rem)), bool)
-        gain = np.zeros(len(ends))
-
-        def refresh(sub):
-            if not len(sub):
-                return
-            near = tree.query_ball_point((ends[sub] + feet[sub]) / 2, length[sub] * 0.5 + 1.001)
-            r = np.repeat(sub, [len(members) for members in near])
-            col = np.concatenate(near).astype(int)
-            ok = corridor(waiting[col], feet[r], ends[r])
-            reach[sub, :] = False
-            gain[sub] = 0.0
-            rr = r[ok]
-            cc = col[ok]
-            reach[rr, cc] = True
-            np.add.at(gain, rr, pop[cc])
-
-        refresh(np.arange(len(ends)))
-        segments = list(edges)
-        junctions = defaultdict(dict)
-        for _ in range(400):
-            k = int(np.argmax(gain / (length + 0.05)))
-            if gain[k] < 1.0e-9:
-                break
-            a, b = segments[which[k]]
-            f = feet[k].copy()
-            dest = ends[k].copy()
-            parent = int(which[k])
-            if norm(f - pts[a]) < 1.0e-7:
-                join = a
-            elif norm(f - pts[b]) < 1.0e-7:
-                join = b
-            else:
-                where = round(float(norm(f - pts[a])), 8)
-                if where not in junctions[parent]:
-                    junctions[parent][where] = len(pts)
-                    pts.append(f.tolist())
-                join = junctions[parent][where]
-            new = len(segments)
-            segments.append((join, len(pts)))
-            pts.append(dest.tolist())
-            entered = np.flatnonzero(reach[k] & (pop > 0))
-            rate += float(pop[entered].sum())
-            if rate >= target:
-                break
-            for q in entered:
-                gain[reach[:, q]] -= pop[q]
-            pop[entered] = 0
-            v = dest - f
-            a0 = np.clip(((ends - f) @ v) / max(1.0e-12, float(v @ v)), 0, 1)
-            newfoot = f + a0[:, None] * v
-            distance = norm(ends - newfoot)
-            use = np.flatnonzero((distance < length - 1.0e-6) & (distance > 0.001))
-            length[use] = distance[use]
-            which[use] = new
-            feet[use, :] = newfoot[use]
-            refresh(use)
-        out = []
-        for i, (a, b) in enumerate(segments):
-            chain = [a] + [u for _, u in sorted(junctions[i].items())] + [b]
-            out.extend(zip(chain, chain[1:]))
-        return pts, out
-
-    def streamline(self, pts, edges, goal):
-        """Shorten feeder branches and straighten bends, retaining catchments.
-        For interior junctions keep all connecting peak paths at least as short.
-        """
-        pts = np.array(pts, dtype=float)
-        link = np.array(edges, dtype=int)
-        attached = [set() for _ in pts]
-        counts = np.zeros(len(self.q), np.int32)
-        hit = [None] * len(edges)
-
-        def renew(k):
-            a, b = pts[link[k]]
-            cells = self.local(a, b, 1.01)
-            hh = cells[corridor(self.q[cells], a, b)]
-            hit[k] = hh
-            counts[hh] += 1
-
-        for k, (i, j) in enumerate(edges):
-            attached[i].add(k)
-            attached[j].add(k)
-            renew(k)
-        active = set(range(len(edges)))
-
-        def prune():
-            weight = self.pop[counts > 0].sum()
-            while weight >= goal:
-                longest = 0.0
-                choice = None
-                for i in range(self.n, len(pts)):
-                    if len(attached[i]) != 1:
-                        continue
-                    k = next(iter(attached[i]))
-                    cost = norm(pts[link[k, 0]] - pts[link[k, 1]])
-                    if cost <= longest:
-                        continue
-                    loss = self.pop[hit[k][counts[hit[k]] == 1]].sum()
-                    if weight - loss >= goal:
-                        choice = (k, loss)
-                        longest = cost
-                if choice is None:
-                    break
-                k, loss = choice
-                counts[hit[k]] -= 1
-                active.remove(k)
-                for i in link[k]:
-                    attached[i].remove(k)
-                weight -= loss
-
-        prune()
-        trees = set(active)
-        degree = np.array([len(x) for x in attached])
-        stack = [i for i in range(self.n, len(pts)) if degree[i] == 1]
-        while stack:
-            i = stack.pop()
-            for k in sorted(attached[i] & trees):
-                trees.remove(k)
-                u, v = link[k]
-                j = v if i == u else u
-                degree[j] -= 1
-                if j >= self.n and degree[j] == 1:
-                    stack.append(j)
-        ang = np.arange(16) * np.pi / 8
-        unit = np.column_stack((np.cos(ang), np.sin(ang)))
-        steps = np.array([0.008, 0.02, 0.05, 0.1, 0.18, 0.29, 0.45, 0.73, 1.1, 1.7])
-        offsets = (steps[:, None, None] * unit[None, :, :]).reshape(-1, 2)
-        for sweep in range(3):
-            order = range(self.n, len(pts))
-            for i in order if sweep % 2 == 1 else reversed(order):
-                idx = sorted(attached[i])
-                if not 1 <= len(idx) <= 5:
-                    continue
-                v = pts[i]
-                q = pts[[a if i == b else b for a, b in link[idx]]]
-                old = norm(q - v)
-                keep = np.array([k in trees for k in idx])
-                if keep.sum() > 2:
-                    continue
-                trials = [v + offsets]
-                for a in q:
-                    trials.append(v + np.linspace(0.04, 0.999, 22)[:, None] * (a - v))
-                if len(q) > 1:
-                    left, right = q[keep] if keep.sum() == 2 else q[:2]
-                    trials.append(left + (right - left) * np.linspace(0.03, 0.97, 25)[:, None])
-                    mid = left + (right - left) * np.clip(
-                        float((v - left) @ (right - left))
-                        / max(1.0e-8, float((right - left) @ (right - left))),
-                        0.0,
-                        1.0,
-                    )
-                    trials.append(v + np.linspace(0.04, 1.0, 21)[:, None] * (mid - v))
-                test = np.clip(np.vstack(trials), -30.49, 30.49)
-                lens = norm(test[:, None] - q)
-                valid = (lens.min(axis=1) > 0.015) & (lens.sum(axis=1) < old.sum() - 1.0e-5)
-                if any(keep):
-                    valid &= lens[:, keep].sum(axis=1) <= old[keep].sum() + 1.0e-8
-                if not valid.any():
-                    continue
-                test = test[valid]
-                cost = lens[valid].sum(axis=1)
-                for k in idx:
-                    counts[hit[k]] -= 1
-                cells = np.unique(np.concatenate([hit[k] for k in idx]))
-                protect = self.q[cells[counts[cells] == 0]]
-                if len(protect):
-                    have = corridor(protect, test[:, None, :], q[0])
-                    for end in q[1:]:
-                        have |= corridor(protect, test[:, None, :], end)
-                    cost[~np.all(have, axis=1)] = INF
-                k = int(np.argmin(cost))
-                if cost[k] < INF:
-                    pts[i] = test[k]
-                    for h in idx:
-                        renew(h)
+                new=0.
+                if (x-px)**2+(y-py)**2<=1.0000001:
+                    for j in range(near):
+                        cell=nearby[j]
+                        for t in range(d):
+                            if serves(options[k],pos[ns[i,t]],X[cell]):
+                                new+=W[cell]
+                                break
                 else:
-                    for h in idx:
-                        counts[hit[h]] += 1
-            prune()
-        used = sorted({i for k in active for i in edges[k]})
-        assert used[: self.n] == list(range(self.n))
-        num = {u: j for j, u in enumerate(used)}
-        return pts[used].tolist(), [
-            (num[edges[k][0]], num[edges[k][1]]) for k in sorted(active)
-        ]
+                    for j in range(w):
+                        for t in range(d):
+                            if serves(options[k],pos[ns[i,t]],X[must[j]]):
+                                new+=W[must[j]]
+                                break
+                if now-new>slack_mass+1.e-14:continue
+                if exchange:
+                    value=length+(now-new)*price
+                else:
+                    value=length+max(now-new,0.)*max(0.,8.-step)*45.
+                if value<objective-1.e-7:
+                    objective=value
+                    best=k
+            if best>=0:
+                pos[i,:]=options[best,:]
+            for t in range(d):
+                e=edges[i,t]
+                b=pos[ns[i,t]]
+                for j in range(P):
+                    if best>=0:hit[e,j]=serves(pos[i],b,X[j])
+                    if hit[e,j] and count[j]==0:mass+=W[j]
+                    count[j]+=hit[e,j]
+            mass-=now
+        if exchange:
+            km=0.
+            hazard=0.
+            for e in range(E):
+                a,b=links[e]
+                r=math.hypot(pos[a,0]-pos[b,0],pos[a,1]-pos[b,1])
+                km+=r
+                if exposed[e]:hazard+=r
+            if km<lowest and hazard<=km*ceiling:
+                lowest=km
+                winning[:,:]=pos
+    if exchange:
+        pos[:,:]=winning
 
-    def complete(self, xy, edges, target, limit, stretch, price):
-        from scipy.sparse import csr_matrix
+
+def finish(m,graph,slack=.008,exchange=False):
+    angles=np.arange(24)*math.pi/12.
+    directions=np.column_stack((np.cos(angles),np.sin(angles)))
+    rosette=np.vstack([r*directions for r in (.84,.46,.28,.17,.095,.052,.029,.014,.006,.002,.0006)])
+    pos=np.asarray(graph["nodes"],dtype=float)
+    links=np.asarray(graph["links"],dtype=np.int64)
+    exposed=np.zeros(len(links),dtype=np.uint8)
+    if exchange:
+        import networkx as nx
         from scipy.sparse.csgraph import dijkstra
+        from scipy.sparse import coo_matrix
 
-        pts, shaped = self.shape(xy, edges, stretch, price)
-        pts, links = self.branches(pts, shaped, target)
-        pts, links = self.streamline(pts, links, target)
-        xy = np.asarray(pts)
-        a, b = xy[np.array(links)].transpose(1, 0, 2)
-        length = float(norm(a - b).sum())
-        served = np.zeros(len(self.q), bool)
-        for p, q in zip(a, b):
-            where = self.local(p, q, 1.02)
-            served[where[corridor(self.q[where], p, q)]] = True
-        loss = max(0.0, target - self.pop[served].sum())
-        # Check paths again after bending or merging track. Only keep
-        # extra curvature when its coverage gain pays for the travel time.
-        graph = csr_matrix((norm(a - b), np.array(links).T), shape=(len(pts), len(pts)))
-        detour = self.metric(dijkstra(graph, directed=False, indices=np.arange(self.n)))
-        penalty = 1800.0 * max(0.0, detour - limit - 0.031)
-        return length + 6000.0 * loss + penalty, {
-            "nodes": pts,
-            "links": links,
-            "peaks": list(range(self.n)),
-        }
+        # Only a bridge between peak-bearing regions can strand a peak.
+        g=nx.Graph()
+        g.add_edges_from(links)
+        peaks=set(range(m.n))
+        index={tuple(sorted(x)):k for k,x in enumerate(links)}
+        for a,b in list(nx.bridges(g)):
+            g.remove_edge(a,b)
+            side=nx.node_connected_component(g,a)
+            if 0<len(peaks & side)<m.n:
+                exposed[index[tuple(sorted((a,b)))]]=1
+            g.add_edge(a,b)
 
-    def design(self):
-        limit, cut, target = self.targets()
-        choices = []
-        ranked = []
-        for edges in self.backbone(limit, cut):
-            nodes, shared = self.junctions(edges, limit, cut)
-            for xy, links in [(self.xy, edges)] + (
-                [(nodes, shared)] if len(nodes) > self.n else []
-            ):
-                plan = self.complete(xy, links, target, limit, 0.037, 0.006)
-                choices.append(plan)
-                ranked.append((plan[0], xy, links))
-        for _, xy, links in sorted(ranked, key=lambda x: x[0])[:3]:
-            for stretch, price in [(0.077, 0.0028), (0.121, 0.0016)]:
-                choices.append(self.complete(xy, links, target, limit, stretch, price))
-        return min(choices, key=lambda trial: trial[0])[1]
+        def trips():
+            a,b=links.T
+            w=np.linalg.norm(pos[a]-pos[b],axis=1)
+            mat=coo_matrix((w,(a,b)),shape=(len(pos),len(pos))).tocsr()
+            d=dijkstra(mat,indices=np.arange(m.n),directed=False)[:,:m.n]
+            pairs=np.triu_indices(m.n,1)
+            return np.mean(d[pairs]/np.maximum(.001,m.D[pairs]))
+        before=trips()
+    relax(m.X,pos,links,m.n,rosette,slack,m.W,plan(m)[0],exchange,exposed)
+    if exchange and trips()>before+.0025:
+        return graph
+    return encode(pos,links,m.n)
 
 
-if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf8") as f:
-        city = json.load(f)
-    plan = Atlas(city).design()
-    with open(sys.argv[2], "w", encoding="utf8") as f:
-        json.dump(plan, f, separators=(",", ":"))
+def summary(m,net,data):
+    """Measure trip time and bridge length after all track bending and subdivisions."""
+    D=m.D.copy()
+    edges=sorted(net.room)
+    total=0.
+    for u,v in edges:D[u,v]=D[v,u]=0.
+    for u,v in sorted(net.edges):
+        root=net.parent[u,v]
+        length=math.dist(net.nodes[u],net.nodes[v])
+        total+=length
+        if root is not None:
+            a,b=root
+            D[a,b]+=length
+            D[b,a]+=length
+    encoded=np.array([i*m.n+j for i,j in edges],dtype=np.int64)
+    stats=route_stats(encoded,D,*data[1:])
+    return total,net.reach,stats[2],stats[3],stats[4]/total,stats[5]
+
+
+def short_forks(m, graph):
+    """Try a shared stretch for two lines leaving a station at an acute angle."""
+    from itertools import combinations
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    pos = list(np.asarray(graph['nodes'],dtype=float))
+    links = {tuple(sorted(edge)) for edge in graph['links']}
+    original = sorted(links)
+    lookup = [[] for _ in pos]
+    count = np.zeros(len(m.X), np.int64)
+    ids = {}
+    for pair in original:
+        i,j = pair
+        ids[pair] = segment_hits(m.X,pos[i],pos[j])
+        count[ids[pair]] += 1
+        lookup[i].append(j)
+        lookup[j].append(i)
+
+    # Leaf pruning identifies branches carrying no through passengers.
+    degree = [len(adj) for adj in lookup]
+    side = set()
+    for i in range(m.n,len(pos)):
+        while i >= m.n and degree[i] == 1:
+            j = next(j for j in lookup[i] if degree[j])
+            side.add(tuple(sorted((i,j))))
+            degree[i] = 0
+            degree[j] -= 1
+            i = j
+    def paths(lines, points):
+        a,b = np.asarray(sorted(lines)).T
+        p = np.asarray(points)
+        w = np.linalg.norm(p[a]-p[b],axis=1)
+        g = coo_matrix((w,(a,b)),shape=(len(p),len(p))).tocsr()
+        return dijkstra(g,indices=np.arange(m.n),directed=False)[:,:m.n]
+
+    before = paths(links,pos)
+    # Check the most nearly parallel departures first. Newly formed
+    # junctions will have their turn on a later design pass.
+    options = []
+    for i,neighbours in enumerate(lookup):
+        for j,k in combinations(neighbours,2):
+            a,b = pos[j]-pos[i],pos[k]-pos[i]
+            x,y = np.linalg.norm(a),np.linalg.norm(b)
+            if min(x,y)<.035:continue
+            cosine = (a @ b)/(x*y)
+            if cosine>-.442:options.append((-cosine,i,j,k))
+    goal = min(float(m.W[count>0].sum()),plan(m)[0]+.000008)
+    for _,i,j,k in sorted(options):
+        a,b = tuple(sorted((i,j))),tuple(sorted((i,k)))
+        if a not in links or b not in links:continue
+        o = pos[i]
+        u,v = pos[j]-o,pos[k]-o
+        l,r = np.linalg.norm(u),np.linalg.norm(v)
+        # A local frame at the junction. Search a short distance along
+        # each outgoing arm and several intermediate directions.
+        t = np.array([0.,.2,.38,.5,.62,.8,1.])[:,None]
+        dirs = (1.-t)*u/l+t*v/r
+        dirs /= np.linalg.norm(dirs,axis=1)[:,None]
+        step = np.array([.68,.46,.31,.21,.14,.09,.055,.033,.018,.009,.004,.002])
+        shifts = (min(l,r)*step[:,None,None]*dirs[None,:,:]).reshape(-1,2)
+        tail = np.linalg.norm(shifts,axis=1)
+        leg1 = np.linalg.norm(shifts-u,axis=1)
+        leg2 = np.linalg.norm(shifts-v,axis=1)
+        saved = l+r-tail-leg1-leg2
+        # Require small detours on both existing through paths.
+        good = saved>.00045
+        if a not in side:good &= tail+leg1 <= l*1.021+.0001
+        if b not in side:good &= tail+leg2 <= r*1.021+.0001
+        trial = np.flatnonzero(good)
+        if not len(trial):continue
+        trial = trial[np.argsort(-saved[trial],kind='stable')]
+        count[ids[a]] -= 1
+        count[ids[b]] -= 1
+        near = m.tree.query_ball_point(o,max(l,r)+1.001,return_sorted=True)
+        loose = np.array(near, dtype=int)
+        loose = loose[count[loose]==0]
+        must = goal-float(m.W[count>0].sum())
+        chosen = -1
+        if must<=0:
+            chosen = trial[0]
+        else:
+            xx = m.X[loose]
+            points = shifts[trial]+o
+            reached = np.zeros((len(points),len(loose)),np.bool_)
+            for end in (i,j,k):
+                reached |= covered_by(points,np.broadcast_to(pos[end],points.shape),xx)
+            hits = np.flatnonzero((reached @ m.W[loose])>=must-1.e-13)
+            if len(hits):chosen=trial[hits[0]]
+        if chosen<0:
+            count[ids[a]] += 1
+            count[ids[b]] += 1
+            continue
+        links.remove(a)
+        links.remove(b)
+        h = len(pos)
+        pos.append(o+shifts[chosen])
+        for end in (i,j,k):
+            links.add((end,h))
+            count[segment_hits(m.X,pos[end],pos[h])] += 1
+    after = paths(links,pos)
+    ends = np.triu_indices(m.n,1)
+    extra = (after[ends]-before[ends])/np.maximum(.001,m.D[ends])
+    if not np.all(np.isfinite(extra)) or np.mean(extra)>.006:
+        return graph
+    return encode(pos,sorted(links),m.n)
+
+
+def design(raw):
+    m=City(raw)
+    if m.n<3:
+        return encode(m.P,[(0,1)] if m.n==2 else [],m.n)
+    goal,risk,direct=plan(m)
+    data=trunk_data(m)
+    tree=minimum_spanning_tree(m.D).tocoo()
+    trunk=[(int(a),int(b)) for a,b in zip(tree.row,tree.col)]
+    scale=float(tree.sum())
+    first=m.main_lines(trunk,direct)
+    best=math.inf
+    winner=None
+    # Independent constructive passes. All decisions depend on population and geometry.
+    methods=[(255,155.,0.,1.),(1109,145.,.009,1.12),(40427,215.,.001,1.1),(19311,130.,-.006,1.14)]
+    for seed,cost,add,guard in methods:
+        lines,stats=improve(m,first,data,direct=direct+add,allow=scale*risk*guard,
+                            cover_price=cost,steps=70000,seed=seed)
+        net=Layout(m,lines)
+        net.densify(goal,[.042,.022,.012,.007,.004,.002])
+        net.spurs(goal)
+        length,reach,ratio,centre,cut,slow=summary(m,net,data)
+        detour=max(ratio,.7*centre+.3*ratio)
+        value=length+scale*(.17*detour+5.*max(0.,detour-direct-.064)
+              +3.*max(0.,cut-.97*risk)+13.*max(0.,goal-reach)+.12*slow)
+        if value<best:
+            winner=net
+            best=value
+    return finish(m,short_forks(m,finish(m,winner.as_net())),slack=.003,exchange=True)
+
+
+if __name__=='__main__':
+    with open(sys.argv[1],encoding='utf8') as file:
+        result=design(json.load(file))
+    with open(sys.argv[2],'w',encoding='utf8') as file:
+        json.dump(result,file,separators=(',',':'),allow_nan=False)
